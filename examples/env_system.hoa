@@ -1,0 +1,26 @@
+/* Example environment HOA for examples/system.hoa
+ *
+ * system.hoa has a single state 0 with two self-loops:
+ *     0 -> 0 [a]      and      0 -> 0 [b]
+ *
+ * The env uses the SAME atomic propositions ("a", "b") and the SAME state
+ * numbering as the system; no edge indices are needed. Edges are tagged with
+ * acceptance-set marks that name their category:
+ *     {0} = unsafe (U)    {1} = co-live (C)    {2} = dual-live (D)
+ * The acceptance *condition* itself is ignored (only the marks are read), so any
+ * declaration with at least 3 sets works; we use `Acceptance: 3 t`. The three
+ * sets are cumulative (U subset of C subset of D); missing containment is closed
+ * automatically. Untagged edges are ignored.
+ */
+HOA: v1
+name: "env for system.hoa"
+States: 1
+Start: 0
+AP: 2 "a" "b"
+Acceptance: 3 t
+properties: trans-labels explicit-labels
+--BODY--
+State: 0
+[1] 0 {1}    /* b-loop: co-live  (taken only finitely often) */
+[0] 0 {2}    /* a-loop: dual-live (infinitely often must not be taken) */
+--END--
