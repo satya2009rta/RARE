@@ -44,24 +44,28 @@ def build_edges_by_src(edges):
 
 # ---------- Implementability of an environment ----------
 def is_implementable(envp):
-    """Check if the environment (U,C,D) is implementable.
-    envp = (U, C, D), each a frozenset of edge indices.
-    Returns True iff implementable.
+    """Check if the environment (U,C,D) is implementable (valid).
+
+    envp = (U, C, D), each a frozenset of edge indices, with the cumulative
+    invariant U ⊆ C ⊆ D.
+
+    An assumption is valid iff every enabled state-action pair has a non-dual-live
+    successor, i.e. for every source state with outgoing edges, some outgoing edge
+    is not in D. Since U ⊆ C ⊆ D, a non-dual-live edge is also non-co-live and
+    non-unsafe, so the environment can always resolve the non-determinism there by
+    taking that edge, satisfying all three constraints; conversely, if every
+    outgoing edge is dual-live, then G F (not dual-live) is violated whenever the
+    state is taken infinitely often. Returns True iff implementable.
     """
     U, C, D = envp
 
     dprint("[impl] Checking implementability for env")
 
-    # Check implementability conditions (edges_by_src is precomputed module-wide)
+    # Valid iff every enabled state has a non-dual-live successor (an edge not in D).
+    # (edges_by_src is precomputed module-wide and only holds enabled states.)
     for src, edges in edges_by_src.items():
-        available_edges = [e for e in edges if e not in C]
-        # Condition 1: At least one edge not in C
-        if not available_edges:
-            dprint(f"[impl] Not implementable: State {src} has no available edges (all in C).")
-            return False
-        # Condition 2: If only one edge available, it must not be in D
-        if len(available_edges) == 1 and available_edges[0] in D:
-            dprint(f"[impl] Not implementable: State {src} has only one available edge and it belongs to D.")
+        if all(e in D for e in edges):
+            dprint(f"[impl] Not implementable: State {src} has no non-dual-live successor (all outgoing edges in D).")
             return False
     dprint("[impl] Implementable.")
     return True
@@ -97,43 +101,45 @@ def checkRobustness(Sys, Spec, envp):
     kept_edges = [(idx, src, dst, cond, acc) for idx, src, dst, cond, acc in all_edges if idx not in U]
 
     # --- Step 3. Allocate acceptance sets.
-    # The encoding is the per-edge dual-live condition, but with acceptance sets
-    # shared wherever possible so their number scales with states rather than
-    # with dual-live edges (Spot caps acceptance sets at 32):
-    #   * co-live: ONE Fin set marking all co-live edges -> condition Fin(c).
-    #   * dual-live: for each source state u with a dual-live edge, ONE shared Fin
-    #     "u visited i.o." guard f_u marking every kept edge out of u; and for each
-    #     dual-live edge e=(u,.), ONE Inf set marking edges(u)\{e}. The pair for e
-    #     is Fin(f_u) | Inf(edges(u)\{e}), i.e. "if u is taken i.o. then some other
-    #     edge of u is taken i.o.". Sharing f_u across u's dual-live edges is exact:
-    #     the guard set is identical for all of them.
+    # The assumption is encoded as a Streett condition using as few acceptance
+    # sets as possible (Spot caps acceptance sets at 32):
+    #   * co-live: ONE Fin set marking all co-live edges -> condition Fin(c),
+    #     i.e. co-live edges are taken only finitely often (eventually never).
+    #     A single global pair is exact because eventually-always-not-co-live over
+    #     every branch of the non-determinism is equivalent to taking co-live
+    #     edges only finitely often overall.
+    #   * dual-live: for each source state u that has a dual-live edge, ONE Streett
+    #     pair -- a Fin guard f_u marking every kept edge out of u ("u is taken
+    #     i.o.") and an Inf set g_u marking the non-dual-live kept edges out of u
+    #     ("a non-dual-live edge of u is taken i.o."). The pair Fin(f_u) | Inf(g_u)
+    #     reads "if u is taken infinitely often then a non-dual-live edge of u is
+    #     taken infinitely often", i.e. G F (not dual-live) at u. This is exactly
+    #     one Streett pair per source state-action, independent of how many
+    #     dual-live edges u has.
     next_set = orig_sets
     colive_set = None
     if C:
         colive_set = next_set
         next_set += 1
-    dl_ids = list(D)                       # dual-live (disjoint) edges
-    fin_of_src = {}                        # source state -> shared Fin guard set
-    for id in dl_ids:
-        _, u, _, _, _ = all_edges[id]
-        if u not in fin_of_src:
-            fin_of_src[u] = next_set
-            next_set += 1
-    inf_of_id = {}                         # dual-live edge -> its Inf set (edges(u)\{e})
-    for id in dl_ids:
-        inf_of_id[id] = next_set
+    dl_srcs = sorted({all_edges[id][1] for id in D})   # source states with a dual-live edge
+    fin_of_src = {}                        # source state u -> Fin guard set ("u taken i.o.")
+    inf_of_src = {}                        # source state u -> Inf set ("non-dual-live edge of u i.o.")
+    for u in dl_srcs:
+        fin_of_src[u] = next_set
+        next_set += 1
+        inf_of_src[u] = next_set
         next_set += 1
     total_sets = next_set
 
     if total_sets > 32:
-        # Spot stores acceptance marks in a 32-bit set. Even with sharing, the
-        # encoding uses one set per dual-live edge plus one guard per dual-live
-        # source, so an assumption with very many dual-live edges exceeds the cap.
+        # Spot stores acceptance marks in a 32-bit set. The encoding uses two sets
+        # per dual-live source state plus one co-live set, so an assumption whose
+        # dual-live edges span very many source states exceeds the cap.
         raise RuntimeError(
             f"checkRobustness needs {total_sets} acceptance sets, but Spot's limit is 32. "
-            f"This assumption has {len(dl_ids)} dual-live edge(s) over {len(fin_of_src)} "
-            f"source state(s){' plus a co-live set' if C else ''}. "
-            f"Reduce the number of dual-live edges (e.g. bound the search with --env), "
+            f"This assumption has dual-live edges over {len(dl_srcs)} source state(s) "
+            f"(two sets each){' plus a co-live set' if C else ''}. "
+            f"Reduce the number of dual-live source states (e.g. bound the search with --env), "
             f"or rebuild Spot with a larger SPOT_MAX_ACCSETS."
         )
 
@@ -141,34 +147,28 @@ def checkRobustness(Sys, Spec, envp):
     parts = []
     if colive_set is not None:
         parts.append(f"Fin({colive_set})")
-    for id in dl_ids:
-        _, u, _, _, _ = all_edges[id]
-        dprint(f"[live] live group for edge {id}: (src {u}, Fin {fin_of_src[u]} | Inf {inf_of_id[id]})")
-        parts.append(f"(Fin({fin_of_src[u]}) | Inf({inf_of_id[id]}))")
+    for u in dl_srcs:
+        dprint(f"[live] live pair for source {u}: Fin {fin_of_src[u]} | Inf {inf_of_src[u]}")
+        parts.append(f"(Fin({fin_of_src[u]}) | Inf({inf_of_src[u]}))")
     acc_formula = str(Sys.get_acceptance())
     if parts:
         acc_formula = f"({acc_formula}) & " + " & ".join(parts)
     Sys_prime.set_acceptance(spot.acc_cond(total_sets, spot.acc_code(acc_formula)))
 
-    # --- Step 5. Group dual-live edges by source for Inf marking
-    dl_by_src = {}
-    for id in dl_ids:
-        _, u, _, _, _ = all_edges[id]
-        dl_by_src.setdefault(u, []).append(id)
-
-    # --- Step 6. Add edges with proper acceptance marks
+    # --- Step 5. Add edges with proper acceptance marks.
+    # After the subtraction above, U, C, D are disjoint level-sets; a kept edge is
+    # non-dual-live (not in the cumulative dual-live set) iff it is in neither C nor D.
     for idx, src, dst, cond, acc in kept_edges:
         new_sets = list(acc.sets())
         if colive_set is not None and idx in C:
             new_sets.append(colive_set)
         if src in fin_of_src:                       # out-edge of a dual-live source
-            new_sets.append(fin_of_src[src])        # the shared "src visited i.o." guard
-            for id in dl_by_src[src]:               # idx in edges(src)\{id} for every other dual-live edge
-                if id != idx:
-                    new_sets.append(inf_of_id[id])
+            new_sets.append(fin_of_src[src])        # guard: "src taken i.o."
+            if idx not in C and idx not in D:       # non-dual-live edge of src
+                new_sets.append(inf_of_src[src])
         Sys_prime.new_edge(src, dst, cond, new_sets)
 
-    # --- Step 7. emptiness check of product with spec (already negated)
+    # --- Step 6. emptiness check of product with spec (already negated)
     prod = spot.product(Spec, Sys_prime)
 
     if DEBUG:
@@ -377,12 +377,13 @@ def computeRobustness_dualize(Sys, Spec, env=None, env_min=None, max_size=None, 
 
         Lowers each edge as far as it can (staying robust and ⪰ lo) before moving
         on to the next edge, rather than sweeping all edges down one level at a
-        time. Processing one edge at a time keeps the number of *simultaneously*
-        dual-live edges low along the descent: a sweep would, between passes, put
-        every edge at the dual-live level at once, and since checkRobustness
-        encodes one Streett pair per dual-live edge while Spot caps acceptance
-        sets at 32, that midpoint can blow past the limit even when the minimal
-        robust assumptions themselves have few dual-live edges.
+        time. Processing one edge at a time keeps the number of source states that
+        are *simultaneously* dual-live low along the descent: a sweep would, between
+        passes, put every edge at the dual-live level at once, and since
+        checkRobustness encodes two acceptance sets per dual-live source state
+        while Spot caps acceptance sets at 32, that midpoint can spread dual-live
+        edges across many source states and blow past the limit even when the
+        minimal robust assumptions themselves are confined to few source states.
 
         Correctness is unaffected: since the oracle is an up-set, one such pass
         already reaches a *global* minimal robust element --- once an edge cannot

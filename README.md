@@ -177,9 +177,15 @@ Each assumption is a triple `(U, C, D)` where:
 
 * **U** (unsafe): transitions that are removed (cannot be taken).
 * **C** (co-live): transitions that are constrained to occur only finitely often.
-  Implemented as a Streett pair `(C, ∅)`.
-* **D** (d-live): for each state `u` with outgoing edges in `D`, the automaton requires eventually taking a non-`D` edge.
-  Implemented as Streett pairs `({u}, L)`.
+  Implemented as a **single** Streett pair `Fin(C)` (one acceptance set marking all
+  co-live edges), so co-live edges are eventually never taken.
+* **D** (dual-live): for each **source state** `u` that has an outgoing dual-live
+  edge, if `u` is taken infinitely often then a non-dual-live edge of `u` must be
+  taken infinitely often (i.e. `G F (not dual-live)` at `u`). Implemented as
+  **one Streett pair per such source state**, `Fin(f_u) | Inf(g_u)`, where `f_u`
+  marks every kept edge out of `u` (the guard "`u` taken i.o.") and `g_u` marks the
+  non-dual-live edges out of `u`. This is one pair per state-action, independent of
+  how many dual-live edges `u` has.
 
 ### Search strategies
 
