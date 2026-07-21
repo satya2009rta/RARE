@@ -1,5 +1,6 @@
 .DS_Store
 .vscode
+__pycache__/
 codes/log/*
 codes/examples/booth_new/log
 ## Core latex/pdflatex auxiliary files:
@@ -306,3 +307,6 @@ TSWLatexianTemp*
 #*Notes.bib
 .vscode/ltex.dictionary.en-US.txt
 .vscode/settings.json
+
+# DOT files
+*.dot
