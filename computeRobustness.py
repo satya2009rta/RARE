@@ -45,17 +45,7 @@ def build_edges_by_src(edges):
 # ---------- Implementability of an environment ----------
 def is_implementable(envp):
     """Check if the environment (U,C,D) is implementable (valid).
-
-    envp = (U, C, D), each a frozenset of edge indices, with the cumulative
-    invariant U ⊆ C ⊆ D.
-
-    An assumption is valid iff every enabled state-action pair has a non-dual-live
-    successor, i.e. for every source state with outgoing edges, some outgoing edge
-    is not in D. Since U ⊆ C ⊆ D, a non-dual-live edge is also non-co-live and
-    non-unsafe, so the environment can always resolve the non-determinism there by
-    taking that edge, satisfying all three constraints; conversely, if every
-    outgoing edge is dual-live, then G F (not dual-live) is violated whenever the
-    state is taken infinitely often. Returns True iff implementable.
+    Returns True iff implementable.
     """
     U, C, D = envp
 
@@ -465,8 +455,47 @@ def edge_to_str(idx, edges, aut):
     cond_str = spot.bdd_format_formula(aut.get_dict(), cond)
     return f"{src} --[{cond_str}]--> {dst}"
 
-def print_env(envp, edges, aut, file=sys.stdout):
-    """Pretty-print a single environment (U,C,D) with decoded APs."""
+def env_delta(envp, env):
+    """Group the transitions envp demotes relative to env by their new category.
+
+    Both triples are cumulative (U ⊆ C ⊆ D) and the search only ever produces
+    envp ⪯ env, so a transition's category in envp is at most its category in
+    env along the chain unconstrained < dual-live < co-live < unsafe. Every
+    transition whose category differs was therefore *demoted*, and it is listed
+    once, under the category it landed in:
+
+      * to_C:    unsafe in env, only co-live in envp;
+      * to_D:    (at least) co-live in env, only dual-live in envp;
+      * to_free: (at least) dual-live in env, unconstrained in envp.
+
+    Transitions kept at their env category appear in none of the three sets, so
+    the result is exactly the change to the original assumption. Nothing can be
+    demoted *to* unsafe (it is the top of the chain), hence there is no to_U.
+    """
+    U, C, D = envp
+    U_e, C_e, D_e = env
+    to_C = (C - U) & U_e          # unsafe -> co-live
+    to_D = (D - C) & C_e          # co-live (or unsafe) -> dual-live
+    to_free = D_e - D             # dual-live (or stronger) -> unconstrained
+    return to_C, to_D, to_free
+
+def print_env(envp, edges, aut, file=sys.stdout, env=None):
+    """Pretty-print a single environment (U,C,D) with decoded APs.
+
+    With `env` given, print instead only how envp *changes* that original
+    assumption, i.e. the demoted transitions grouped by their new category (see
+    env_delta); transitions left at their env category are not printed.
+    """
+    if env is not None:
+        to_C, to_D, to_free = env_delta(envp, env)
+        def fmt(S):
+            return "[{}]".format("; ".join(edge_to_str(i, edges, aut) for i in sorted(S)))
+        print("U -> C\\U:", fmt(to_C), file=file)
+        print("C -> D\\C:", fmt(to_D), file=file)
+        print("D -> unconstrained:", fmt(to_free), file=file)
+        print("---", file=file)
+        return
+
     U, C, D = envp
     D = D - C
     C = C - U
@@ -478,11 +507,19 @@ def print_env(envp, edges, aut, file=sys.stdout):
     print("D\\C:", "[{}]".format("; ".join(D_str)), file=file)
     print("---", file=file)
 
-def print_robustness(Delta, edges, aut, file=sys.stdout):
-    """Pretty-print robustness assumptions Δ with decoded APs."""
-    print("Robust assumptions Δ:", file=file)
+def print_robustness(Delta, edges, aut, file=sys.stdout, env=None):
+    """Pretty-print robustness assumptions Δ with decoded APs.
+
+    If `env` is given, each assumption is printed as its change w.r.t. env
+    (relaxation view) rather than as an absolute (U,C,D) triple.
+    """
+    if env is not None:
+        print("Robust assumptions Δ (changes to the original assumption --env; "
+              "unchanged transitions omitted):", file=file)
+    else:
+        print("Robust assumptions Δ:", file=file)
     for envp in Delta:
-        print_env(envp, edges, aut, file=file)
+        print_env(envp, edges, aut, file=file, env=env)
     print(f"Total robust assumptions found: {len(Delta)}", file=file)
 
 
@@ -588,6 +625,8 @@ if __name__ == "__main__":
         help="HOA file specifying the original assumption env, which bounds the explored relaxations "
              "from above. The automaton uses the system's APs and state numbering; edges are tagged "
              "with acceptance-set marks {0}=unsafe, {1}=co-live, {2}=dual-live (see the README). "
+             "When given, each robust assumption is printed as the change to this assumption "
+             "(the demoted transitions) instead of in absolute (U,C,D) form. "
              "If omitted, env=None (no upper bound).",
     )
     parser.add_argument(
@@ -698,8 +737,9 @@ if __name__ == "__main__":
     if DEBUG:
         dprint(f"\n[main] Computation complete. Found {len(Delta)} robust assumptions.")
         with open(os.path.join("log", "robustness.txt"), "w") as f:
-            print_robustness(Delta, all_edges, Sys, file=f)
+            print_robustness(Delta, all_edges, Sys, file=f, env=env)
         log_file.close()
 
-    # Print final results to console
-    print_robustness(Delta, all_edges, Sys)
+    # Print final results to console. With an original assumption (--env) given,
+    # print each robust assumption as the change to it instead of in absolute form.
+    print_robustness(Delta, all_edges, Sys, env=env)

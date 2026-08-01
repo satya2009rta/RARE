@@ -46,6 +46,8 @@ python computeRobustness.py \
 * `--env env.hoa` : (optional) Original assumption that bounds the explored relaxations **from above**,
   given as an **environment HOA file** (see [Environment HOA files](#environment-hoa-files) below).
   If omitted, there is no upper bound (`env = None`).
+  When given, the results are printed as the **changes to this assumption** rather than in
+  absolute form (see [Output](#output) below).
 * `--env-min env_min.hoa` : (optional) Minimum assumption that bounds the explored relaxations **from below**,
   in the same HOA format as `--env`. If omitted, the empty assumption is used (`env_min = None`).
 * `--exclusive-ap` : (optional) Use the `exclusive-ap` option when composing multiple `--sys` automata.
@@ -155,7 +157,24 @@ State: 0
 
 ### Output
 
-The program prints the set of **robust assumptions Δ**:
+The program prints the set of **robust assumptions Δ**. The form depends on whether an
+original assumption was given with `--env`.
+
+Each assumption is a triple `(U, C, D)` where:
+
+* **U** (unsafe): transitions that are removed (cannot be taken).
+* **C** (co-live): transitions that are constrained to occur only finitely often.
+  Implemented as a **single** Streett pair `Fin(C)` (one acceptance set marking all
+  co-live edges), so co-live edges are eventually never taken.
+* **D** (dual-live): for each **source state** `u` that has an outgoing dual-live
+  edge, if `u` is taken infinitely often then a non-dual-live edge of `u` must be
+  taken infinitely often (i.e. `G F (not dual-live)` at `u`). Implemented as
+  **one Streett pair per such source state**, `Fin(f_u) | Inf(g_u)`, where `f_u`
+  marks every kept edge out of `u` (the guard "`u` taken i.o.") and `g_u` marks the
+  non-dual-live edges out of `u`. This is one pair per state-action, independent of
+  how many dual-live edges `u` has.
+
+**Without `--env`** — each assumption is printed in absolute form, as a triple `(U, C, D)`:
 
 ```
 [algo] 31 environments explored, 8 robust assumptions found so far.
@@ -173,19 +192,38 @@ C\U: [1 --[a]--> 0]
 Total robust assumptions found: 8
 ```
 
-Each assumption is a triple `(U, C, D)` where:
+**With `--env`** — every robust assumption is a **weakening of `env`**, so only the
+**changes to `env`** are printed. Each line lists the transitions that were **demoted**
+to that category; transitions that keep their `env` category are omitted:
 
-* **U** (unsafe): transitions that are removed (cannot be taken).
-* **C** (co-live): transitions that are constrained to occur only finitely often.
-  Implemented as a **single** Streett pair `Fin(C)` (one acceptance set marking all
-  co-live edges), so co-live edges are eventually never taken.
-* **D** (dual-live): for each **source state** `u` that has an outgoing dual-live
-  edge, if `u` is taken infinitely often then a non-dual-live edge of `u` must be
-  taken infinitely often (i.e. `G F (not dual-live)` at `u`). Implemented as
-  **one Streett pair per such source state**, `Fin(f_u) | Inf(g_u)`, where `f_u`
-  marks every kept edge out of `u` (the guard "`u` taken i.o.") and `g_u` marks the
-  non-dual-live edges out of `u`. This is one pair per state-action, independent of
-  how many dual-live edges `u` has.
+```
+[algo] 31 environments explored, 8 robust assumptions found so far.
+Robust assumptions Δ (changes to the original assumption --env; unchanged transitions omitted):
+U -> C\U: [0 --[b]--> 1]
+C -> D\C: [1 --[a]--> 0]
+D -> unconstrained: []
+---
+...
+---
+Total robust assumptions found: 8
+```
+
+| Line                 | Lists the transitions that ...                                            |
+| -------------------- | ------------------------------------------------------------------------- |
+| `U -> C\U`           | were **unsafe** in `env` and are only **co-live** in the robust assumption |
+| `C -> D\C`           | were **co-live** in `env` and are only **dual-live** in the robust assumption |
+| `D -> unconstrained` | were **dual-live** in `env` and carry **no constraint** in the robust assumption |
+
+Because the categories are cumulative (`U ⊆ C ⊆ D`), the "from" side is read cumulatively too:
+a transition that was unsafe in `env` is also co-live and dual-live in `env`, so if it drops two
+levels to dual-live it is listed under `C -> D\C`, and if it drops all the way it is listed under
+`D -> unconstrained`. Every changed transition therefore appears **exactly once**, under the
+category it landed in. There is no `-> U` line: unsafe is the strongest category, so nothing can
+be demoted *to* it. All three lines empty means `env` itself is robust and needs no relaxation.
+
+(Debug dumps in `log/debug.log` always show the absolute `(U, C, D)` form, since they trace the
+raw assumptions the search visits; `log/robustness.txt` matches the console output.)
+
 
 ### Search strategies
 
