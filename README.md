@@ -46,8 +46,8 @@ python computeRobustness.py \
 * `--env env.hoa` : (optional) Original assumption that bounds the explored relaxations **from above**,
   given as an **environment HOA file** (see [Environment HOA files](#environment-hoa-files) below).
   If omitted, there is no upper bound (`env = None`).
-  When given, the results are printed as the **changes to this assumption** rather than in
-  absolute form (see [Output](#output) below).
+  When given, each robust assumption is also reported as the **changes to this assumption**
+  (see [Output](#output) below).
 * `--env-min env_min.hoa` : (optional) Minimum assumption that bounds the explored relaxations **from below**,
   in the same HOA format as `--env`. If omitted, the empty assumption is used (`env_min = None`).
 * `--exclusive-ap` : (optional) Use the `exclusive-ap` option when composing multiple `--sys` automata.
@@ -157,8 +157,8 @@ State: 0
 
 ### Output
 
-The program prints the set of **robust assumptions Δ**. The form depends on whether an
-original assumption was given with `--env`.
+The program prints the set of **robust assumptions Δ**. Each assumption is always printed in
+full; with `--env` it is additionally summarized as its **changes** to the original assumption.
 
 Each assumption is a triple `(U, C, D)` where:
 
@@ -192,37 +192,34 @@ C\U: [1 --[a]--> 0]
 Total robust assumptions found: 8
 ```
 
-**With `--env`** — every robust assumption is a **weakening of `env`**, so only the
-**changes to `env`** are printed. Each line lists the transitions that were **demoted**
-to that category; transitions that keep their `env` category are omitted:
+**With `--env`** — the same triple is printed, followed by a **`Changes w.r.t. env`** block.
+Every robust assumption is a **weakening of `env`**, so the block lists, one line per transition,
+the category that transition **moved from** and the category it **moved to**. Transitions that
+keep their `env` category are not listed, so the block is exactly the relaxation of the original
+assumption that makes the controller robust:
 
 ```
-[algo] 31 environments explored, 8 robust assumptions found so far.
-Robust assumptions Δ (changes to the original assumption --env; unchanged transitions omitted):
-U -> C\U: [0 --[b]--> 1]
-C -> D\C: [1 --[a]--> 0]
-D -> unconstrained: []
+[algo] 28 environments explored, 2 robust assumptions found so far.
+Robust assumptions Δ (each followed by its changes w.r.t. the original assumption --env):
+U: [0 --[b]--> 1]
+C\U: []
+D\C: []
+Changes w.r.t. env (3):
+  0 --[a]--> 0  :    co-live -> unconstrained
+  1 --[a]--> 0  :  dual-live -> unconstrained
+  1 --[b]--> 1  :     unsafe -> unconstrained
 ---
-...
+U: []
+C\U: []
+D\C: [1 --[b]--> 1]
+Changes w.r.t. env (4):
+  0 --[a]--> 0  :    co-live -> unconstrained
+  0 --[b]--> 1  :     unsafe -> unconstrained
+  1 --[a]--> 0  :  dual-live -> unconstrained
+  1 --[b]--> 1  :     unsafe -> dual-live
 ---
-Total robust assumptions found: 8
+Total robust assumptions found: 2
 ```
-
-| Line                 | Lists the transitions that ...                                            |
-| -------------------- | ------------------------------------------------------------------------- |
-| `U -> C\U`           | were **unsafe** in `env` and are only **co-live** in the robust assumption |
-| `C -> D\C`           | were **co-live** in `env` and are only **dual-live** in the robust assumption |
-| `D -> unconstrained` | were **dual-live** in `env` and carry **no constraint** in the robust assumption |
-
-Because the categories are cumulative (`U ⊆ C ⊆ D`), the "from" side is read cumulatively too:
-a transition that was unsafe in `env` is also co-live and dual-live in `env`, so if it drops two
-levels to dual-live it is listed under `C -> D\C`, and if it drops all the way it is listed under
-`D -> unconstrained`. Every changed transition therefore appears **exactly once**, under the
-category it landed in. There is no `-> U` line: unsafe is the strongest category, so nothing can
-be demoted *to* it. All three lines empty means `env` itself is robust and needs no relaxation.
-
-(Debug dumps in `log/debug.log` always show the absolute `(U, C, D)` form, since they trace the
-raw assumptions the search visits; `log/robustness.txt` matches the console output.)
 
 
 ### Search strategies

@@ -455,47 +455,35 @@ def edge_to_str(idx, edges, aut):
     cond_str = spot.bdd_format_formula(aut.get_dict(), cond)
     return f"{src} --[{cond_str}]--> {dst}"
 
-def env_delta(envp, env):
-    """Group the transitions envp demotes relative to env by their new category.
+# Human-readable name of each level on the strengthening chain used by
+# env_to_levels: unconstrained(0) < dual-live(1) < co-live(2) < unsafe(3).
+_LEVEL_NAME = {3: "unsafe", 2: "co-live", 1: "dual-live", 0: "unconstrained"}
 
-    Both triples are cumulative (U ⊆ C ⊆ D) and the search only ever produces
-    envp ⪯ env, so a transition's category in envp is at most its category in
-    env along the chain unconstrained < dual-live < co-live < unsafe. Every
-    transition whose category differs was therefore *demoted*, and it is listed
-    once, under the category it landed in:
 
-      * to_C:    unsafe in env, only co-live in envp;
-      * to_D:    (at least) co-live in env, only dual-live in envp;
-      * to_free: (at least) dual-live in env, unconstrained in envp.
+def env_changes(envp, env, edges):
+    """List how envp re-categorizes each transition relative to env.
 
-    Transitions kept at their env category appear in none of the three sets, so
-    the result is exactly the change to the original assumption. Nothing can be
-    demoted *to* unsafe (it is the top of the chain), hence there is no to_U.
+    Returns [(idx, old_level, new_level), ...] for every transition whose
+    category differs, sorted by edge index; levels are the ones of
+    env_to_levels. The search only ever produces envp ⪯ env, so in practice
+    every change is a *demotion* (new_level < old_level), i.e. exactly the
+    relaxation of the original assumption that makes the controller robust.
     """
-    U, C, D = envp
-    U_e, C_e, D_e = env
-    to_C = (C - U) & U_e          # unsafe -> co-live
-    to_D = (D - C) & C_e          # co-live (or unsafe) -> dual-live
-    to_free = D_e - D             # dual-live (or stronger) -> unconstrained
-    return to_C, to_D, to_free
+    def level(idx, e):
+        U, C, D = e
+        return 3 if idx in U else 2 if idx in C else 1 if idx in D else 0
+
+    return [(idx, level(idx, env), level(idx, envp))
+            for idx in range(len(edges))
+            if level(idx, env) != level(idx, envp)]
+
 
 def print_env(envp, edges, aut, file=sys.stdout, env=None):
     """Pretty-print a single environment (U,C,D) with decoded APs.
 
-    With `env` given, print instead only how envp *changes* that original
-    assumption, i.e. the demoted transitions grouped by their new category (see
-    env_delta); transitions left at their env category are not printed.
+    If `env` is given, the absolute triple is followed by a "Changes w.r.t. env"
+    block naming, per transition, the category it moved from and to.
     """
-    if env is not None:
-        to_C, to_D, to_free = env_delta(envp, env)
-        def fmt(S):
-            return "[{}]".format("; ".join(edge_to_str(i, edges, aut) for i in sorted(S)))
-        print("U -> C\\U:", fmt(to_C), file=file)
-        print("C -> D\\C:", fmt(to_D), file=file)
-        print("D -> unconstrained:", fmt(to_free), file=file)
-        print("---", file=file)
-        return
-
     U, C, D = envp
     D = D - C
     C = C - U
@@ -505,17 +493,30 @@ def print_env(envp, edges, aut, file=sys.stdout, env=None):
     print("U:", "[{}]".format("; ".join(U_str)), file=file)
     print("C\\U:", "[{}]".format("; ".join(C_str)), file=file)
     print("D\\C:", "[{}]".format("; ".join(D_str)), file=file)
+    if env is not None:
+        changes = env_changes(envp, env, edges)
+        if not changes:
+            print("Changes w.r.t. env: none (env itself is robust)", file=file)
+        else:
+            print(f"Changes w.r.t. env ({len(changes)}):", file=file)
+            # Pad so the "old -> new" columns line up across the block.
+            rows = [(edge_to_str(i, edges, aut), _LEVEL_NAME[o], _LEVEL_NAME[n])
+                    for i, o, n in changes]
+            w_edge = max(len(r[0]) for r in rows)
+            w_old = max(len(r[1]) for r in rows)
+            for e_str, old, new in rows:
+                print(f"  {e_str:<{w_edge}}  :  {old:>{w_old}} -> {new}", file=file)
     print("---", file=file)
 
 def print_robustness(Delta, edges, aut, file=sys.stdout, env=None):
     """Pretty-print robustness assumptions Δ with decoded APs.
 
-    If `env` is given, each assumption is printed as its change w.r.t. env
-    (relaxation view) rather than as an absolute (U,C,D) triple.
+    If `env` is given, each assumption is additionally reported as its change
+    w.r.t. env (the relaxation view).
     """
     if env is not None:
-        print("Robust assumptions Δ (changes to the original assumption --env; "
-              "unchanged transitions omitted):", file=file)
+        print("Robust assumptions Δ (each followed by its changes w.r.t. the "
+              "original assumption --env):", file=file)
     else:
         print("Robust assumptions Δ:", file=file)
     for envp in Delta:
@@ -625,8 +626,8 @@ if __name__ == "__main__":
         help="HOA file specifying the original assumption env, which bounds the explored relaxations "
              "from above. The automaton uses the system's APs and state numbering; edges are tagged "
              "with acceptance-set marks {0}=unsafe, {1}=co-live, {2}=dual-live (see the README). "
-             "When given, each robust assumption is printed as the change to this assumption "
-             "(the demoted transitions) instead of in absolute (U,C,D) form. "
+             "When given, each robust assumption is printed together with its changes w.r.t. "
+             "this assumption (which transitions moved to which category). "
              "If omitted, env=None (no upper bound).",
     )
     parser.add_argument(
