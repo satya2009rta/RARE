@@ -27,7 +27,8 @@ python computeRobustness.py \
     --sys system1.hoa [system2.hoa ...] \
     [--spec spec.hoa | --ltl "formula"] \
     [--env env.hoa] \
-    [--env-min env_min.hoa] \
+    [--env-min min1.hoa [min2.hoa ...]] \
+    [--env-max max1.hoa [max2.hoa ...]] \
     [--exclusive-ap] \
     [--max_size N] \
     [--include-invalid] \
@@ -48,8 +49,15 @@ python computeRobustness.py \
   If omitted, there is no upper bound (`env = None`).
   When given, each robust assumption is also reported as the **changes to this assumption**
   (see [Output](#output) below).
-* `--env-min env_min.hoa` : (optional) Minimum assumption that bounds the explored relaxations **from below**,
-  in the same HOA format as `--env`. If omitted, the empty assumption is used (`env_min = None`).
+* `--env-min min1.hoa [min2.hoa ...]` : (optional) One or more minimum assumptions, each bounding the
+  explored relaxations **from below**, in the same HOA format as `--env`. Several files are combined by
+  **union** into a single `env_min` (see [Combining several bounds](#combining-several-bounds) below).
+  If omitted, the empty assumption is used (`env_min = None`).
+* `--env-max max1.hoa [max2.hoa ...]` : (optional) One or more maximum assumptions, each bounding the
+  explored relaxations **from above** just like `--env`. Several files — **together with `--env`** if it is
+  given — are combined by **intersection** into a single `env_max`. Unlike `--env`, these only bound the
+  search: they are never used as the reference for the printed changes. If omitted, only `--env` bounds
+  from above.
 * `--exclusive-ap` : (optional) Use the `exclusive-ap` option when composing multiple `--sys` automata.
   If omitted, a plain product is taken.
 * `--max_size N` : (optional) Limit the size of Δ (robust assumption set) explored.
@@ -102,6 +110,25 @@ Bound the explored relaxations with an original assumption `env` given as a HOA 
 python computeRobustness.py --sys examples/system.hoa --ltl "G(a -> Fb)" --env examples/env_system.hoa
 ```
 
+Bound the search with **several** assumptions at once — the `--env-min` files are **unioned** into one
+lower bound, the `--env-max` files are **intersected** with `--env` into one upper bound
+(see [Combining several bounds](#combining-several-bounds)):
+
+```bash
+python computeRobustness.py \
+    --sys examples/system.hoa --ltl "G(a -> Fb)" \
+    --env examples/env_system.hoa \
+    --env-min floor1.hoa floor2.hoa \
+    --env-max ceiling1.hoa ceiling2.hoa
+```
+
+Cap the search from above without asking for the change report (`--env-max` bounds the search but is
+not used as the reference for the printed changes, so the output stays in plain `(U, C, D)` form):
+
+```bash
+python computeRobustness.py --sys examples/system.hoa --ltl "G(a -> Fb)" --env-max examples/env_system.hoa
+```
+
 Compose multiple system components using the `exclusive-ap` product option:
 
 ```bash
@@ -116,7 +143,7 @@ python computeRobustness.py --sys examples/system.hoa --spec examples/spec.hoa -
 
 ### Environment HOA files
 
-`--env` and `--env-min` take a **HOA file**. The env automaton uses the **same atomic propositions**
+`--env`, `--env-min` and `--env-max` take **HOA files**. The env automaton uses the **same atomic propositions**
 and the **same state numbering** as the system; you tag the transitions you want to constrain using
 **acceptance-set marks** that name their category:
 
@@ -154,6 +181,55 @@ State: 0
 [0] 0 {2}    /* a-loop: dual-live (infinitely often must not be taken) */
 --END--
 ```
+
+> **Note on untagged edges in an upper bound.** Untagged means **unconstrained**, and an upper bound
+> caps every transition at its category in the file. So a transition left untagged in an `--env` /
+> `--env-max` file may not be constrained *at all* by any explored assumption. If you want a
+> transition to stay freely explorable, tag it `{0}` (unsafe = the weakest cap, i.e. no cap) in that
+> file.
+
+### Combining several bounds
+
+`--env-min` and `--env-max` accept **several files**, which are folded into a **single** lower bound
+`env_min` and a **single** upper bound `env_max` before the search starts. Think of each transition as
+sitting at one level of the strengthening chain
+
+```
+unconstrained  <  dual-live  <  co-live  <  unsafe
+```
+
+Then, per transition:
+
+| Combination                            | Rule                                       | Level-wise |
+| -------------------------------------- | ------------------------------------------ | ---------- |
+| `env_min` = union of the `--env-min` files | componentwise `U₁∪U₂`, `C₁∪C₂`, `D₁∪D₂` | **max** of the levels |
+| `env_max` = intersection of the `--env-max` files **and `--env`** | componentwise `U₁∩U₂`, `C₁∩C₂`, `D₁∩D₂` | **min** of the levels |
+
+This is the only combination that preserves what each file means:
+
+* each `--env-min` file is a constraint the assumption must **contain**, so all of them hold iff the
+  assumption is ⪰ their **union** (the weakest assumption above all of them);
+* each `--env-max` file is a ceiling the assumption must stay **under**, so all of them hold iff the
+  assumption is ⪯ their **intersection** (the strongest assumption below all of them).
+
+Both operations keep the cumulative invariant `U ⊆ C ⊆ D`, so the result is again a valid assumption.
+The search then explores exactly the box `env_min ⪯ · ⪯ env_max`.
+
+**Note the asymmetry:** upper-bound files are *intersected*, so adding another `--env-max` file only
+ever **shrinks** the search space. If you instead want to describe one assumption spread over several
+files (e.g. one per `--sys` component), merge them into a single file first — `--env` is deliberately
+single-file, since it is also the reference for the printed changes.
+
+If the bounds **cross** — some transition is constrained more strongly by `env_min` than `env_max`
+allows — the search box is empty and the program stops with an error naming the offending transitions:
+
+```
+error: the lower bound is stronger than the upper bound on 1 transition(s):
+  0 --[a]--> 0 : env_min=unsafe  but  env_max=co-live
+The search box is empty; relax --env-min or the upper bound (--env-max / --env).
+```
+
+With `--debug`, the combined `env`, `env_min` and `env_max` are dumped to `log/debug.log`.
 
 ### Output
 
@@ -228,7 +304,7 @@ Two strategies compute the **same** robustness set Δ; choose with `--method`.
 
 * **`bfs`** (default): a bottom-up search — starting from the minimum assumption (`env_min`, or the
   empty assumption), it repeatedly strengthens non-robust assumptions (one transition at a time, up to
-  `env`), skipping assumptions already dominated by a known robust one, until it finds all **minimal
+  `env_max`), skipping assumptions already dominated by a known robust one, until it finds all **minimal
   robust assumptions**.
 
 * **`dualize`**: an **output-sensitive** alternative. It exploits two structural facts — robustness is
@@ -246,7 +322,10 @@ it pays a combinatorial overhead to regenerate candidates, so on small or dense 
 
 ## Notes
 
-* All automata — including `--env`/`--env-min` — must be provided in **HOA format** unless using `--ltl`.
+* All automata — including `--env`/`--env-min`/`--env-max` — must be provided in **HOA format** unless using `--ltl`.
+* Both search strategies take the same bounds: a single lower bound `env_min` and a single upper bound
+  `env_max`, obtained from the CLI files as described in
+  [Combining several bounds](#combining-several-bounds).
 * Internally, transitions in `(U, C, D)` are stored as edge indices from the enumeration order of
   `enumerate_edges(Sys)`. 
 * The algorithm may be expensive on large automata because it explores assumption sets systematically.

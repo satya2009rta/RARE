@@ -42,6 +42,56 @@ def build_edges_by_src(edges):
     return grouped
 
 
+# ---------- Assumption levels and combination ----------
+# An assumption constrains every transition at one level of the strengthening chain
+#     unconstrained(0) < dual-live(1) < co-live(2) < unsafe(3),
+# and is represented as the cumulative triple (U ⊆ C ⊆ D) of its level-sets. The
+# order ⪯ on assumptions ("weaker-or-equal") is componentwise containment, which is
+# exactly the pointwise order on levels, so the assumptions form a lattice: join is
+# componentwise union (pointwise max of levels) and meet is componentwise
+# intersection (pointwise min). Both keep the cumulative invariant, since it is
+# preserved by union and intersection alike.
+_LEVEL_NAME = {0: "unconstrained", 1: "dual-live", 2: "co-live", 3: "unsafe"}
+
+
+def env_level(idx, envp):
+    """Level of transition `idx` in the cumulative assumption envp (see _LEVEL_NAME)."""
+    U, C, D = envp
+    return 3 if idx in U else 2 if idx in C else 1 if idx in D else 0
+
+
+def join_envs(envs):
+    """Join (componentwise union) of a list of assumptions; None if the list is empty.
+
+    The result is the *weakest* assumption that is at least as strong as every
+    given one, so it is the right way to combine several lower bounds: an
+    assumption is ⪰ all of them iff it is ⪰ their join.
+    """
+    envs = [e for e in envs if e is not None]
+    if not envs:
+        return None
+    U = frozenset().union(*(e[0] for e in envs))
+    C = frozenset().union(*(e[1] for e in envs))
+    D = frozenset().union(*(e[2] for e in envs))
+    return (U, C, D)
+
+
+def meet_envs(envs):
+    """Meet (componentwise intersection) of a list of assumptions; None if empty.
+
+    The result is the *strongest* assumption that is at most as strong as every
+    given one, so it is the right way to combine several upper bounds: an
+    assumption is ⪯ all of them iff it is ⪯ their meet.
+    """
+    envs = [e for e in envs if e is not None]
+    if not envs:
+        return None
+    U = frozenset(envs[0][0]).intersection(*(e[0] for e in envs[1:]))
+    C = frozenset(envs[0][1]).intersection(*(e[1] for e in envs[1:]))
+    D = frozenset(envs[0][2]).intersection(*(e[2] for e in envs[1:]))
+    return (U, C, D)
+
+
 # ---------- Implementability of an environment ----------
 def is_implementable(envp):
     """Check if the environment (U,C,D) is implementable (valid).
@@ -198,7 +248,7 @@ def leq_env(env1, env2):
     return U2.issuperset(U1) and C2.issuperset(C1) and D2.issuperset(D1)
 
 
-def onestepstrong(envp, env):
+def onestepstrong(envp, env_max):
     U, C, D = envp
     R = {idx for (idx, _, _, _, _) in all_edges}
     Set = set()
@@ -210,15 +260,17 @@ def onestepstrong(envp, env):
         elif e not in U:
             Set.add((frozenset(U | {e}), C, D))
     # Lower bound env_min ⪯ envpp is vacuously true here, so omitted.
-    return {envpp for envpp in Set if leq_env(envpp, env)}
+    return {envpp for envpp in Set if leq_env(envpp, env_max)}
 
 
 # ---------- Main robustness algorithm ----------
-def computeRobustness(Sys, Spec, env=None, env_min=None, max_size=None, include_invalid=False):
+def computeRobustness(Sys, Spec, env_max=None, env_min=None, max_size=None, include_invalid=False):
     """
     Sys: system automaton (possibly already composed with controller)
     Spec: specification automaton
-    env, env_min: triples (U,C,D) or None
+    env_max, env_min: triples (U,C,D) bounding the search from above/below, or None
+        (no bound). Several user-given bounds are folded into one beforehand with
+        meet_envs / join_envs.
     Returns Delta = set of robust assumptions.
     """
     Delta = set()
@@ -271,7 +323,7 @@ def computeRobustness(Sys, Spec, env=None, env_min=None, max_size=None, include_
         else:
             # Enqueue 1-step-stronger envs, skipping any already popped or already
             # queued to keep the deque at O(N) instead of O(N*|R|).
-            new_envs = [e for e in onestepstrong(envp, env)
+            new_envs = [e for e in onestepstrong(envp, env_max)
                         if e not in visited and e not in queued]
             queue.extend(new_envs)
             queued.update(new_envs)
@@ -308,22 +360,10 @@ def computeRobustness(Sys, Spec, env=None, env_min=None, max_size=None, include_
 def env_to_levels(envp):
     """Map a cumulative assumption (U,C,D) to a per-edge level vector.
 
-    Level 0 = unconstrained, 1 = dual-live (D only), 2 = co-live (C), 3 = unsafe
-    (U); the chain matches the one-step strengthening done by onestepstrong.
-    Assumes the cumulative invariant U ⊆ C ⊆ D.
+    The chain (see env_level) matches the one-step strengthening done by
+    onestepstrong. Assumes the cumulative invariant U ⊆ C ⊆ D.
     """
-    U, C, D = envp
-    levels = []
-    for idx in range(len(all_edges)):
-        if idx in U:
-            levels.append(3)
-        elif idx in C:
-            levels.append(2)
-        elif idx in D:
-            levels.append(1)
-        else:
-            levels.append(0)
-    return tuple(levels)
+    return tuple(env_level(idx, envp) for idx in range(len(all_edges)))
 
 
 def levels_to_env(levels):
@@ -339,17 +379,19 @@ def _vec_leq(a, b):
     return all(x <= y for x, y in zip(a, b))
 
 
-def computeRobustness_dualize(Sys, Spec, env=None, env_min=None, max_size=None, include_invalid=False):
+def computeRobustness_dualize(Sys, Spec, env_max=None, env_min=None, max_size=None, include_invalid=False):
     """Output-sensitive computation of the robustness Δ via monotone dualization.
 
-    Returns the same set as computeRobustness (modulo max_size truncation order),
-    but searches the robustness frontier instead of the whole non-robust region.
+    Same signature as computeRobustness: env_max / env_min bound the search from
+    above / below. Returns the same set (modulo max_size truncation order), but
+    searches the robustness frontier instead of the whole non-robust region.
     """
     n = len(all_edges)
     edges = range(n)
-    hi = list(env_to_levels(env)) if env is not None else [3] * n
+    hi = list(env_to_levels(env_max)) if env_max is not None else [3] * n
     lo = list(env_to_levels(env_min)) if env_min is not None else [0] * n
-    # Clamp the floor below the ceiling so the box is well-formed.
+    # Clamp the floor below the ceiling so the box is well-formed. check_env_bounds
+    # rejects crossing bounds up front, so this is a no-op for CLI-given envs.
     lo = [min(lo[e], hi[e]) for e in edges]
 
     cache = {}
@@ -455,27 +497,18 @@ def edge_to_str(idx, edges, aut):
     cond_str = spot.bdd_format_formula(aut.get_dict(), cond)
     return f"{src} --[{cond_str}]--> {dst}"
 
-# Human-readable name of each level on the strengthening chain used by
-# env_to_levels: unconstrained(0) < dual-live(1) < co-live(2) < unsafe(3).
-_LEVEL_NAME = {3: "unsafe", 2: "co-live", 1: "dual-live", 0: "unconstrained"}
-
-
 def env_changes(envp, env, edges):
     """List how envp re-categorizes each transition relative to env.
 
     Returns [(idx, old_level, new_level), ...] for every transition whose
-    category differs, sorted by edge index; levels are the ones of
-    env_to_levels. The search only ever produces envp ⪯ env, so in practice
-    every change is a *demotion* (new_level < old_level), i.e. exactly the
-    relaxation of the original assumption that makes the controller robust.
+    category differs, sorted by edge index; levels are the ones of env_level.
+    The search only ever produces envp ⪯ env, so in practice every change is a
+    *demotion* (new_level < old_level), i.e. exactly the relaxation of the
+    original assumption that makes the controller robust.
     """
-    def level(idx, e):
-        U, C, D = e
-        return 3 if idx in U else 2 if idx in C else 1 if idx in D else 0
-
-    return [(idx, level(idx, env), level(idx, envp))
+    return [(idx, env_level(idx, env), env_level(idx, envp))
             for idx in range(len(edges))
-            if level(idx, env) != level(idx, envp)]
+            if env_level(idx, env) != env_level(idx, envp)]
 
 
 def print_env(envp, edges, aut, file=sys.stdout, env=None):
@@ -597,12 +630,49 @@ def parse_env_hoa(path, Sys, edges):
     return (U, C, D)
 
 
+def parse_env_hoas(paths, Sys, edges, combine):
+    """Parse several env HOA files and fold them into a single assumption.
+
+    `paths` may be None or empty (returns None, i.e. "no such bound"); `combine`
+    is join_envs for lower bounds (they must all be satisfied, so take the
+    weakest assumption above all of them) and meet_envs for upper bounds (take
+    the strongest assumption below all of them).
+    """
+    if not paths:
+        return None
+    return combine([parse_env_hoa(p, Sys, edges) for p in paths])
+
+
+def check_env_bounds(env_min, env_max, edges, aut):
+    """Raise ValueError if env_min ⋠ env_max, i.e. the search box is empty.
+
+    The bounds cross exactly when some transition is constrained more strongly by
+    env_min than env_max allows; no assumption can then satisfy both, so the
+    search would silently explore a different box than the one asked for.
+    """
+    if env_min is None or env_max is None:
+        return
+    bad = [(idx, env_level(idx, env_min), env_level(idx, env_max))
+           for idx in range(len(edges))
+           if env_level(idx, env_min) > env_level(idx, env_max)]
+    if not bad:
+        return
+    lines = [f"  {edge_to_str(idx, edges, aut)} : env_min={_LEVEL_NAME[lo]}  but  "
+             f"env_max={_LEVEL_NAME[hi]}" for idx, lo, hi in bad]
+    raise ValueError(
+        f"the lower bound is stronger than the upper bound on {len(bad)} transition(s):\n"
+        + "\n".join(lines)
+        + "\nThe search box is empty; relax --env-min or the upper bound "
+          "(--env-max / --env)."
+    )
+
+
 # ---------- CLI ----------
 if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Compute robustness Δ(system, spec, controller, env, env_min)"
+        description="Compute robustness Δ(system, spec, controller, env, env_min, env_max)"
     )
     parser.add_argument(
         "--sys",
@@ -633,9 +703,23 @@ if __name__ == "__main__":
     parser.add_argument(
         "--env-min",
         metavar="FILE",
+        nargs="+",
         default=None,
-        help="HOA file specifying the minimum assumption env_min, which bounds the explored relaxations "
-             "from below (same HOA format as --env). If omitted, env_min=None (the empty assumption).",
+        help="One or more HOA files (space-separated) specifying minimum assumptions, each bounding the "
+             "explored relaxations from below (same HOA format as --env). Several files are combined by "
+             "componentwise UNION into a single env_min, the weakest assumption respecting all of them. "
+             "If omitted, env_min=None (the empty assumption).",
+    )
+    parser.add_argument(
+        "--env-max",
+        metavar="FILE",
+        nargs="+",
+        default=None,
+        help="One or more HOA files (space-separated) specifying maximum assumptions, each bounding the "
+             "explored relaxations from above like --env (same HOA format). Several files are combined by "
+             "componentwise INTERSECTION -- together with --env, if given -- into a single env_max, the "
+             "strongest assumption respecting all of them. Unlike --env this only bounds the search; it is "
+             "not used as the reference for the printed changes. If omitted, only --env bounds from above.",
     )
     parser.add_argument(
         "--exclusive-ap",
@@ -721,18 +805,38 @@ if __name__ == "__main__":
     all_edges = enumerate_edges(Sys)
     edges_by_src = build_edges_by_src(all_edges)
 
-    # env and env_min come from CLI-provided HOA files (None if not provided).
+    # The bounds come from CLI-provided HOA files (None means "no such bound").
+    #   * env: the single original assumption. It bounds the search from above and
+    #     is the reference for the printed "Changes w.r.t. env" block.
+    #   * env_min: the union (join) of the --env-min files -- an assumption must be
+    #     at least as strong as every one of them, i.e. ⪰ their join.
+    #   * env_max: the intersection (meet) of the --env-max files and env -- an
+    #     assumption must be at most as strong as every one of them, i.e. ⪯ their meet.
     env = parse_env_hoa(args.env, Sys, all_edges)
-    env_min = parse_env_hoa(args.env_min, Sys, all_edges)
+    env_min = parse_env_hoas(args.env_min, Sys, all_edges, join_envs)
+    env_max = meet_envs([parse_env_hoas(args.env_max, Sys, all_edges, meet_envs), env])
 
-    if DEBUG and args.include_invalid:
-        dprint("\n[main] Including invalid (non-implementable) environments in the robustness set.")
+    # An empty search box is an input error, not something to silently work around.
+    try:
+        check_env_bounds(env_min, env_max, all_edges, Sys)
+    except ValueError as e:
+        sys.exit(f"error: {e}")
+
+    if DEBUG:
+        for name, e in (("env", env), ("env_min", env_min), ("env_max", env_max)):
+            if e is None:
+                dprint(f"\n[main] {name}: none")
+            else:
+                dprint(f"\n[main] {name}:")
+                print_env(e, all_edges, Sys, log_file)
+        if args.include_invalid:
+            dprint("\n[main] Including invalid (non-implementable) environments in the robustness set.")
 
     # Compute robustness (default bottom-up BFS, or output-sensitive dualization)
     if args.method == "dualize":
-        Delta = computeRobustness_dualize(Sys, Spec, env, env_min, max_size=args.max_size, include_invalid=args.include_invalid)
+        Delta = computeRobustness_dualize(Sys, Spec, env_max, env_min, max_size=args.max_size, include_invalid=args.include_invalid)
     else:
-        Delta = computeRobustness(Sys, Spec, env, env_min, max_size=args.max_size, include_invalid=args.include_invalid)
+        Delta = computeRobustness(Sys, Spec, env_max, env_min, max_size=args.max_size, include_invalid=args.include_invalid)
 
     # print final results to log if debug
     if DEBUG:
@@ -742,5 +846,5 @@ if __name__ == "__main__":
         log_file.close()
 
     # Print final results to console. With an original assumption (--env) given,
-    # print each robust assumption as the change to it instead of in absolute form.
+    # each robust assumption is additionally reported as the change to it.
     print_robustness(Delta, all_edges, Sys, env=env)
