@@ -3,37 +3,44 @@
 
 `computeRobustness.py` expects `--env` / `--env-min` HOA files to use the **same
 state numbering**, **same atomic propositions**, and **exact (src, dst, guard)**
-transitions as the system. Abstract env machines (e.g. `examples/voting/env.hoa`)
-often live on a smaller state space with a subset of the APs. This script projects
-such an env onto the system via a synchronous product and writes a new env HOA
-that `parse_env_hoa` can consume.
+transitions as the system. Abstract env machines often live on a smaller state
+space with a subset of the APs (e.g. an FSP process). This script projects such
+an env onto the system via a synchronous product and writes a new env HOA that
+`parse_env_hoa` can consume.
 
-Semantics (product projection)
-------------------------------
-From the pair of initial states `(sys.init, env.init)`, explore every reachable
-pair `(s_sys, s_env)`. For each sys transition `s_sys --[g_sys]--> d_sys` and env
-transition `s_env --[g_env]--> d_env` whose guards intersect (after aligning APs
-by name), if the env edge carries acceptance marks `{0}`, `{1}`, and/or `{2}`,
-those marks are copied onto the **sys** edge `(s_sys, d_sys, g_sys)`.
+Semantics (SYS || ENV projection)
+---------------------------------
+The abstract env is treated as an **FSP process**: its language is the set of
+allowed behaviors. Explore the product from `(sys.init, env.init)`. The env
+alphabet is the set of env AP names (matched by name into the system).
+
+For each sys transition `s_sys --[g_sys]--> d_sys` at a reachable pair:
+
+* **Shared action** (positive AP in the env alphabet): must synchronize with an
+  env edge whose guard intersects `g_sys`. If it does, the sys edge is *allowed*
+  and the product moves to `(d_sys, d_env)`. Any acceptance marks on the env edge
+  are copied onto that sys edge.
+* **Foreign action** (in the system alphabet but not the env alphabet): FSP
+  interleaving — the env stutters (implicit self-loop), the sys edge is *allowed*,
+  and the product moves to `(d_sys, s_env)`.
+* **No sync** (shared action with no compatible env edge): the sys edge is
+  *forbidden* by the env.
+
+After exploration, every sys edge that was never allowed is tagged `{0}`
+(unsafe), matching `old/examples/pump/gen_env_hoa.py`. Allowed edges stay
+untagged unless the abstract env itself marked them `{0}`/`{1}`/`{2}`.
 
 Marks have the same meaning as in `computeRobustness.py`:
 
     {0} = unsafe (U)    {1} = co-live (C)    {2} = dual-live (D)
 
 AP alignment is by **name**: every env AP must appear in the system. Index order
-may differ (e.g. env AP 0 = `v.enter` while sys AP 0 = `pass`).
+may differ. Actions use the exclusive-AP convention (unique positive AP = action).
 
 Caveats
 -------
-* The output encodes **env.hoa's** semantics, not a hand-written per-state
-  complement (e.g. `examples/voting/env.txt`). If the abstract env tags every
-  protocol edge `{0}`, the lift tags every sys edge that synchronizes with that
-  flow — not necessarily the "wrong action" edges of a manually written env.
-* Only transitions **reachable in sync** with the env machine are tagged;
-  sys-only transitions (no compatible env edge) remain untagged and are omitted
-  from the output body (empty `State:` blocks are still emitted).
-* If env and sys are incompatible (no reachable sync pairs with tagged edges),
-  the output has no tagged edges and `parse_env_hoa` returns empty sets.
+* Only tagged transitions appear in the output body (empty `State:` blocks are
+  still emitted for every sys state).
 * Requires Spot Python bindings (same dependency as `computeRobustness.py`).
 
 Usage
@@ -93,34 +100,87 @@ def _hoa_label(sys_aut, cond) -> str:
     return m.group(1)
 
 
+def _positive_ap_names(aut, cond) -> list[str]:
+    """AP names forced true by ``cond`` (exclusive-AP cubes have exactly one)."""
+    d = aut.get_dict()
+    names: list[str] = []
+    for a in aut.ap():
+        v = buddy.bdd_ithvar(d.varnum(a))
+        if (cond & buddy.bdd_not(v)) == buddy.bddfalse:
+            names.append(str(a))
+    return names
+
+
+def _is_foreign_sys_edge(sys_aut, cond, env_alphabet: set[str]) -> bool:
+    """True when the sys edge's action(s) lie outside the env alphabet.
+
+    Under exclusive-AP labeling the action is the unique positive AP. Edges with
+    no forced-true AP fall back to ordinary synchronization.
+    """
+    positives = _positive_ap_names(sys_aut, cond)
+    if not positives:
+        return False
+    return all(name not in env_alphabet for name in positives)
+
+
 def lift_env(sys_aut, env_aut, verbose: bool = False):
-    """Return (tags, n_pairs) where tags maps (src, dst, cond_bdd) -> set(marks)."""
+    """Return (tags, n_pairs) where tags maps (src, dst, cond_bdd) -> set(marks).
+
+    Sys edges outside the SYS||ENV language are tagged ``{0}``. Marks already
+    present on synchronizing abstract-env edges are copied as well.
+    """
     _validate_aps(sys_aut, env_aut)
+    env_alphabet = set(_ap_names(env_aut))
 
     init = (sys_aut.get_init_state_number(), env_aut.get_init_state_number())
     todo = deque([init])
     seen = {init}
     tags: dict[tuple, set] = {}
+    allowed: set[tuple] = set()
+    n_foreign = 0
 
     while todo:
         s_sys, s_env = todo.popleft()
         for e_sys in sys_aut.out(s_sys):
+            key = (s_sys, e_sys.dst, e_sys.cond)
+
+            # FSP: actions outside the env alphabet interleave as env self-loops.
+            if _is_foreign_sys_edge(sys_aut, e_sys.cond, env_alphabet):
+                n_foreign += 1
+                allowed.add(key)
+                nxt = (e_sys.dst, s_env)
+                if nxt not in seen:
+                    seen.add(nxt)
+                    todo.append(nxt)
+                continue
+
             for e_env in env_aut.out(s_env):
                 env_bdd = _env_cond_as_sys_bdd(env_aut, sys_aut, e_env.cond)
                 if (e_sys.cond & env_bdd) == buddy.bddfalse:
                     continue
+                allowed.add(key)
                 marks = list(e_env.acc.sets())
                 if marks:
-                    key = (s_sys, e_sys.dst, e_sys.cond)
                     tags.setdefault(key, set()).update(marks)
                 nxt = (e_sys.dst, e_env.dst)
                 if nxt not in seen:
                     seen.add(nxt)
                     todo.append(nxt)
 
+    # FSP language: sys edges never taken in the product are unsafe under env.
+    n_forbidden = 0
+    for s in range(sys_aut.num_states()):
+        for e in sys_aut.out(s):
+            key = (s, e.dst, e.cond)
+            if key not in allowed:
+                n_forbidden += 1
+                tags.setdefault(key, set()).add(0)
+
     if verbose:
         print(
-            f"[lift] reachable pairs: {len(seen)}; tagged sys edges: {len(tags)}",
+            f"[lift] reachable pairs: {len(seen)}; allowed sys edges: {len(allowed)}; "
+            f"forbidden (tagged {{0}}): {n_forbidden}; "
+            f"foreign (env-stutter) edges: {n_foreign}; tagged sys edges: {len(tags)}",
             file=sys.stderr,
         )
     return tags, len(seen)
