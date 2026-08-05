@@ -101,7 +101,8 @@ _BASE: List[Tuple[str, str, List[str]]] = [
     ),
 ]
 
-_ALGORITHMS = ("dualize", "bfs")
+# bfs first, then dualize (execution order and results table)
+_ALGORITHMS = ("bfs", "dualize")
 
 
 @dataclass
@@ -128,20 +129,21 @@ class RunResult:
     status: str
     exit_code: Optional[int]
     wall_time_s: float
+    timeout_s: float
     delta_count: Optional[int]
     log_path: str
 
 
 def expand_runs() -> List[RunSpec]:
+    """All bfs runs first (case-study order), then all dualize runs."""
     runs: List[RunSpec] = []
-    for case, prop, base_args in _BASE:
-        for algo in _ALGORITHMS:
+    for algo in _ALGORITHMS:
+        for case, prop, base_args in _BASE:
             args = list(base_args)
             if algo == "dualize":
                 args.append("--dualize")
             runs.append(RunSpec(case=case, property=prop, algorithm=algo, args=args))
     return runs
-
 
 def build_cmd(spec: RunSpec) -> List[str]:
     return [sys.executable, str(_VIZ), *spec.args]
@@ -197,6 +199,7 @@ def run_one(
                 status="error",
                 exit_code=None,
                 wall_time_s=wall,
+                timeout_s=timeout,
                 delta_count=None,
                 log_path=str(log_path),
             )
@@ -240,6 +243,7 @@ def run_one(
         status=status,
         exit_code=exit_code,
         wall_time_s=wall,
+        timeout_s=timeout,
         delta_count=delta_count,
         log_path=str(log_path),
     )
@@ -254,6 +258,7 @@ def write_csv(path: Path, results: Sequence[RunResult]) -> None:
         "status",
         "exit_code",
         "wall_time_s",
+        "timeout_s",
         "delta_count",
         "log_path",
     ]
@@ -269,6 +274,7 @@ def write_csv(path: Path, results: Sequence[RunResult]) -> None:
                     "status": r.status,
                     "exit_code": "" if r.exit_code is None else r.exit_code,
                     "wall_time_s": f"{r.wall_time_s:.2f}",
+                    "timeout_s": f"{r.timeout_s:.2f}",
                     "delta_count": "" if r.delta_count is None else r.delta_count,
                     "log_path": r.log_path,
                 }
@@ -283,6 +289,7 @@ def print_table(results: Sequence[RunResult]) -> None:
         "status",
         "exit_code",
         "wall_time_s",
+        "timeout_s",
         "delta_count",
         "log_path",
     ]
@@ -294,6 +301,7 @@ def print_table(results: Sequence[RunResult]) -> None:
             r.status,
             "" if r.exit_code is None else str(r.exit_code),
             f"{r.wall_time_s:.2f}",
+            f"{r.timeout_s:.2f}",
             "" if r.delta_count is None else str(r.delta_count),
             r.log_path,
         ]
