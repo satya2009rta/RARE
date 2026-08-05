@@ -1,3 +1,3 @@
 #!/bin/bash
 
-python ../../computeRobustness.py --sys sys.hoa --spec p_safe.hoa --env env.hoa --method dualize
+python ../../scripts/viz.py --sys sys.hoa --env env.hoa --spec p_safe.hoa --dualize --dot

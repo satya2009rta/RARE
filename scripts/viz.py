@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import io
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -263,22 +264,82 @@ def minimize_dot_automaton(aut):
     return minimize_automaton(aut)
 
 
-def _strip_viz_aps_from_label(label: str) -> str:
-    """Remove auxiliary ``__viz_*`` conjuncts from a positive edge label."""
-    parts = [p.strip() for p in label.split("&")]
-    kept = [p for p in parts if p and p not in _VIZ_APS]
-    return " & ".join(kept) if kept else "1"
+def _viz_ap_var(aut, name: str):
+    """Return the BDD variable for ``name``, or None if unregistered."""
+    d = aut.get_dict()
+    for a in aut.ap():
+        if str(a) == name:
+            return buddy.bdd_ithvar(d.varnum(a))
+    return None
+
+
+def _without_viz_aps(aut, cond):
+    """Existentially quantify out auxiliary ``__viz_*`` APs for display labels.
+
+    BuDDy's ``bdd_exist(r, var)`` quantifies the variables in ``var`` out of
+    ``r`` (formula first, variable cube second).
+    """
+    cube = None
+    for name in _VIZ_APS:
+        v = _viz_ap_var(aut, name)
+        if v is None:
+            continue
+        cube = v if cube is None else (cube & v)
+    if cube is None:
+        return cond
+    return buddy.bdd_exist(cond, cube)
+
+
+def _cond_forces_viz_ap(aut, cond, name: str) -> bool:
+    """True if every satisfying assignment of ``cond`` sets ``name`` true."""
+    v = _viz_ap_var(aut, name)
+    if v is None:
+        return False
+    return (cond & buddy.bdd_not(v)) == buddy.bddfalse
 
 
 def _level_and_changed_from_cond(aut, cond) -> Tuple[int, bool]:
     """Decode category / change flags from auxiliary APs on ``cond``."""
-    names = set(_positive_ap_names(aut, cond))
-    changed = _VIZ_AP_CHANGED in names
-    if _VIZ_AP_COLIVE in names:
+    changed = _cond_forces_viz_ap(aut, cond, _VIZ_AP_CHANGED)
+    if _cond_forces_viz_ap(aut, cond, _VIZ_AP_COLIVE):
         return 2, changed
-    if _VIZ_AP_DLIVE in names:
+    if _cond_forces_viz_ap(aut, cond, _VIZ_AP_DLIVE):
         return 1, changed
     return 0, changed
+
+
+def _strip_viz_tokens_from_label(label: str) -> str:
+    """Fallback string cleanup for any residual ``__viz_*`` tokens in a label.
+
+    Disjunctive actions (from minimized/merged edges) are joined with commas,
+    e.g. ``up | enter`` → ``up, enter``.
+    """
+    s = label
+    for name in _VIZ_APS:
+        s = re.sub(rf"\b{re.escape(name)}\b", "", s)
+    # Tidy after deletions: "( & up)", "up & ", " | ", empty parens, etc.
+    s = re.sub(r"\(\s*&", "(", s)
+    s = re.sub(r"&\s*\)", ")", s)
+    s = re.sub(r"^\s*&\s*", "", s)
+    s = re.sub(r"\s*&\s*$", "", s)
+    s = re.sub(r"\s*&\s*&\s*", " & ", s)
+    s = re.sub(r"\(\s*\)", "", s)
+    s = re.sub(r"\s*\|\s*", " | ", s)
+    s = re.sub(r"(\|\s*)+", "| ", s)
+    s = re.sub(r"^\s*\|\s*", "", s)
+    s = re.sub(r"\s*\|\s*$", "", s)
+    s = re.sub(r"\s+&\s+", " & ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\(\s*", "(", s)
+    s = re.sub(r"\s*\)", ")", s)
+    # Group merged exclusive-AP actions with commas instead of pipes.
+    if "|" in s:
+        parts = [p.strip().strip("()") for p in s.split("|")]
+        parts = [p for p in parts if p]
+        s = ", ".join(parts)
+    else:
+        s = s.strip("()")
+    return s if s else "1"
 
 
 def emit_assumption_dot(
@@ -326,8 +387,10 @@ def emit_assumption_dot(
     for s in range(aut.num_states()):
         for e in aut.out(s):
             level, is_changed = _level_and_changed_from_cond(aut, e.cond)
-            raw = positive_label_from_bdd(aut, e.cond)
-            label = _strip_viz_aps_from_label(raw)
+            # Strip __viz_* APs in the BDD so disjunctive labels like
+            # (__viz_changed & up) | (__viz_changed & enter) become "up, enter".
+            label = positive_label_from_bdd(aut, _without_viz_aps(aut, e.cond))
+            label = _strip_viz_tokens_from_label(label)
             style = "dotted" if is_changed else "solid"
             color = _LEVEL_COLOR[level]
             attrs = [
