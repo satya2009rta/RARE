@@ -1,10 +1,10 @@
 HOA: v1
+name: "sys"
 States: 16
 Start: 0
 AP: 8 "enter.0" "enter.1" "leave.0" "leave.1" "charge.0" "charge.1" "clashCharge.0" "clashCharge.1"
-acc-name: all
 Acceptance: 0 t
-properties: trans-labels explicit-labels state-acc deterministic weak
+properties: trans-labels explicit-labels trans-acc
 --BODY--
 State: 0
 [0&!1&!2&!3&!4&!5&!6&!7] 1
