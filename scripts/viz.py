@@ -3,8 +3,9 @@
 
 Checks (abort with an error message on failure)
 ----------------------------------------------
-1. ``--env`` / ``--env-min`` (when given) use the system state space and tag
-   transitions with ``{0}`` (unsafe), ``{1}`` (co-live), or ``{2}`` (dual-live).
+1. ``--env`` / ``--env-min`` / ``--env-max`` (when given) use the system state
+   space and tag transitions with ``{0}`` (unsafe), ``{1}`` (co-live), or
+   ``{2}`` (dual-live). ``--env-min`` and ``--env-max`` accept several files.
 2. Under the restrictions of ``--env``, ``--sys`` satisfies the given property.
 3. ``--sys`` uses exclusive APs (exactly one positive AP per transition).
 
@@ -510,8 +511,26 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--env-min",
         metavar="FILE",
+        nargs="+",
         default=None,
-        help="Minimum assumption HOA overlay (same format as --env).",
+        help=(
+            "One or more minimum assumption HOA overlays (same format as "
+            "--env). Several files are combined by union into a single "
+            "env_min (passed through to computeRobustness.py)."
+        ),
+    )
+    parser.add_argument(
+        "--env-max",
+        metavar="FILE",
+        nargs="+",
+        default=None,
+        help=(
+            "One or more maximum assumption HOA overlays (same format as "
+            "--env). Several files are combined by intersection -- together "
+            "with --env, if given -- into a single env_max (passed through "
+            "to computeRobustness.py). Bounds the search only; not used as "
+            "the reference for change highlighting."
+        ),
     )
     parser.add_argument(
         "--dualize",
@@ -581,9 +600,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.env is not None and not os.path.isfile(args.env):
         print(f"error: env HOA not found: {args.env}", file=sys.stderr)
         return 1
-    if args.env_min is not None and not os.path.isfile(args.env_min):
-        print(f"error: env-min HOA not found: {args.env_min}", file=sys.stderr)
-        return 1
+    if args.env_min is not None:
+        for p in args.env_min:
+            if not os.path.isfile(p):
+                print(f"error: env-min HOA not found: {p}", file=sys.stderr)
+                return 1
+    if args.env_max is not None:
+        for p in args.env_max:
+            if not os.path.isfile(p):
+                print(f"error: env-max HOA not found: {p}", file=sys.stderr)
+                return 1
     if not args.viz_env and not _COMPUTE.is_file():
         print(f"error: missing computeRobustness.py at {_COMPUTE}", file=sys.stderr)
         return 1
@@ -603,14 +629,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # 1. Validate env / env-min overlay format.
+    # 1. Validate env / env-min / env-max overlay format.
     env: Optional[EnvTriple] = None
-    env_min: Optional[EnvTriple] = None
     try:
         if args.env is not None:
             env = validate_env_overlay(args.env, Sys, edges, what="--env")
         if args.env_min is not None:
-            env_min = validate_env_overlay(args.env_min, Sys, edges, what="--env-min")
+            for p in args.env_min:
+                validate_env_overlay(p, Sys, edges, what="--env-min")
+        if args.env_max is not None:
+            for p in args.env_max:
+                validate_env_overlay(p, Sys, edges, what="--env-max")
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -651,7 +680,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.env is not None:
         cmd += ["--env", args.env]
     if args.env_min is not None:
-        cmd += ["--env-min", args.env_min]
+        cmd += ["--env-min", *args.env_min]
+    if args.env_max is not None:
+        cmd += ["--env-max", *args.env_max]
     if args.dualize:
         cmd += ["--method", "dualize"]
     if args.max_size is not None:
