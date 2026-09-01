@@ -23,7 +23,7 @@ edges relaxed relative to the original assumption are highlighted by their
 
   * new co-live (C\\U)   → orange dotted
   * new dual-live (D\\C) → blue
-  * new unconstrained    → red dotted
+  * new unconstrained    → black dotted
 
 So e.g. an edge that moves unsafe→dual-live is kept in the environment graph
 and drawn blue (not omitted as a plain "extra" edge).
@@ -95,8 +95,8 @@ _DELTA_STYLES = {
 # Styles for edges relaxed vs. --env, keyed by new level in Δ.
 _RELAX_STYLES = {
     2: {"color": "orange", "style": "dotted"},  # co-live (C\U)
-    1: {"color": "blue", "penwidth": "2"},      # dual-live (D\C)
-    0: {"color": "red", "style": "dotted"},     # unconstrained
+    1: {"color": "blue", "penwidth": "2"},  # dual-live (D\C)
+    0: {"color": "black", "style": "dotted"},  # unconstrained
 }
 
 
@@ -485,7 +485,7 @@ def emit_env_dot(
         legend = (
             f"environment {assumption_idx}\\n"
             "relaxed vs. --env: "
-            "unconstrained=red dotted; "
+            "unconstrained=black dotted; "
             "dual-live=blue; "
             "co-live=orange dotted"
         )
@@ -676,7 +676,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             "Original environment HOA passed to computeRobustness.py --env. "
             "Only valid with --dot: highlight edges relaxed relative to this "
             "assumption, styled by their new Δ category "
-            "(unconstrained=red dotted, dual-live=blue, co-live=orange dotted)."
+            "(unconstrained=black dotted, dual-live=blue, co-live=orange dotted)."
         ),
     )
     parser.add_argument(
