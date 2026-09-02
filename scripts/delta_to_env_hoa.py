@@ -7,7 +7,7 @@ of the system allowed under that assumption:
 
   * unsafe (U) edges are removed;
   * co-live (C) and dual-live (D) constraints are encoded as Streett acceptance,
-    using the same encoding as ``checkRobustness`` in ``computeRobustness.py``.
+    using the same encoding as ``checkRobustness`` in ``robustness.py``.
 
 By default the automaton is minimized with Spot (``postprocess``). If that fails,
 a TGBA conversion + subset construction (``tgba_determinize``) is tried as a
@@ -70,7 +70,7 @@ _ROOT = _HERE.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from computeRobustness import (  # noqa: E402
+from robustness import (  # noqa: E402
     enumerate_edges,
     env_changes,
     match_transition,

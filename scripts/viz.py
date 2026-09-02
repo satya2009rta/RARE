@@ -58,14 +58,13 @@ if str(_ROOT) not in sys.path:
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-import computeRobustness as cr  # noqa: E402
-from computeRobustness import (  # noqa: E402
-    build_edges_by_src,
+from robustness import (  # noqa: E402
     checkRobustness,
     enumerate_edges,
     env_changes,
     match_transition,
     parse_env_hoa,
+    set_system,
 )
 
 from delta_to_env_hoa import (  # noqa: E402
@@ -661,8 +660,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             print(f"error: failed to load specification: {exc}", file=sys.stderr)
             return 1
-        cr.all_edges = edges
-        cr.edges_by_src = build_edges_by_src(edges)
+        set_system(Sys)   # install Sys as the system the library works on
         if not checkRobustness(Sys, Spec, env):
             print(
                 "error: the system does not satisfy the given property "
