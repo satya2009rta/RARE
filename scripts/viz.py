@@ -18,12 +18,15 @@ Optional export (``-o`` / ``--output``, default ``out/``)
   that environmental assumption (Streett encoding of co-live / dual-live;
   unsafe edges removed).
 * ``--dot`` : for each member of Δ, write a minimized DOT graph of the system
-  under that assumption (unsafe edges omitted). Edge labels keep only the true
-  AP. Colors: unconstrained=black, co-live=orange, dual-live=blue. Edges whose
-  category differs from ``--env`` are drawn dotted; others solid.
+  under that assumption (unsafe edges omitted unless ``--include-unsafe``).
+  Edge labels keep only the true AP. Colors: unconstrained=black, co-live=orange,
+  dual-live=blue, unsafe=red (when shown). Edges whose category differs from
+  ``--env`` are drawn dotted; others solid.
+* ``--include-unsafe`` : with ``--dot`` / ``--viz-env``, draw unsafe edges in red
+  instead of dropping them.
 * ``--viz-env`` : with ``--sys`` and ``--env``, print a minimized, category-colored
-  DOT of the environment to stdout (unsafe edges omitted; no dotted edges;
-  does not run computeRobustness).
+  DOT of the environment to stdout (unsafe edges omitted unless
+  ``--include-unsafe``; no dotted edges; does not run computeRobustness).
 
 Usage
 -----
@@ -85,15 +88,16 @@ _LEVEL_COLOR = {
     0: "black",  # unconstrained
     1: "blue",  # dual-live
     2: "orange",  # co-live
-    3: "red",  # unsafe (omitted from DOT; kept for completeness)
+    3: "red",  # unsafe (shown only with --include-unsafe)
 }
 
 # Auxiliary APs baked into edge guards so Spot minimization preserves category /
 # change info; stripped again when emitting DOT labels.
 _VIZ_AP_DLIVE = "__viz_dlive"
 _VIZ_AP_COLIVE = "__viz_colive"
+_VIZ_AP_UNSAFE = "__viz_unsafe"
 _VIZ_AP_CHANGED = "__viz_changed"
-_VIZ_APS = (_VIZ_AP_DLIVE, _VIZ_AP_COLIVE, _VIZ_AP_CHANGED)
+_VIZ_APS = (_VIZ_AP_DLIVE, _VIZ_AP_COLIVE, _VIZ_AP_UNSAFE, _VIZ_AP_CHANGED)
 
 
 def _positive_ap_names(aut, cond) -> List[str]:
@@ -206,12 +210,14 @@ def build_dot_automaton(
     envp: EnvTriple,
     orig_env: Optional[EnvTriple] = None,
     mark_changes: bool = True,
+    include_unsafe: bool = False,
 ):
-    """Automaton for DOT export: unsafe edges dropped; category encoded in APs.
+    """Automaton for DOT export: category encoded in auxiliary APs.
 
-    Co-live / dual-live / ``changed vs --env`` are forced-true auxiliary APs on
-    the edge guard so ``minimize_monitor`` (and similar) preserve those
-    distinctions. Unreachable states are purged before return.
+    Unsafe edges are dropped unless ``include_unsafe``. Co-live / dual-live /
+    unsafe / ``changed vs --env`` are forced-true auxiliary APs on the edge
+    guard so ``minimize_monitor`` (and similar) preserve those distinctions.
+    Unreachable states are purged before return.
     """
     changed: Set[int] = set()
     if mark_changes and orig_env is not None:
@@ -225,6 +231,7 @@ def build_dot_automaton(
     dlive_v = _viz_ap_bdd(aut, _VIZ_AP_DLIVE)
     colive_v = _viz_ap_bdd(aut, _VIZ_AP_COLIVE)
     changed_v = _viz_ap_bdd(aut, _VIZ_AP_CHANGED)
+    unsafe_v = _viz_ap_bdd(aut, _VIZ_AP_UNSAFE) if include_unsafe else None
 
     for _ in range(Sys.num_states()):
         aut.new_state()
@@ -232,10 +239,12 @@ def build_dot_automaton(
 
     for idx, src, dst, cond, _acc in edges:
         level = edge_level(idx, envp)
-        if level == 3:
-            continue  # omit unsafe
+        if level == 3 and not include_unsafe:
+            continue
         guard = cond
-        if level == 2:
+        if level == 3:
+            guard &= unsafe_v
+        elif level == 2:
             guard &= colive_v
         elif level == 1:
             guard &= dlive_v
@@ -301,6 +310,8 @@ def _cond_forces_viz_ap(aut, cond, name: str) -> bool:
 def _level_and_changed_from_cond(aut, cond) -> Tuple[int, bool]:
     """Decode category / change flags from auxiliary APs on ``cond``."""
     changed = _cond_forces_viz_ap(aut, cond, _VIZ_AP_CHANGED)
+    if _cond_forces_viz_ap(aut, cond, _VIZ_AP_UNSAFE):
+        return 3, changed
     if _cond_forces_viz_ap(aut, cond, _VIZ_AP_COLIVE):
         return 2, changed
     if _cond_forces_viz_ap(aut, cond, _VIZ_AP_DLIVE):
@@ -349,19 +360,29 @@ def emit_assumption_dot(
     assumption_idx: Optional[int] = None,
     orig_env: Optional[EnvTriple] = None,
     mark_changes: bool = True,
+    include_unsafe: bool = False,
 ) -> str:
-    """Minimized DOT for Sys under ``envp`` (unsafe edges omitted).
+    """Minimized DOT for Sys under ``envp``.
 
-    Colors: unconstrained=black, co-live=orange, dual-live=blue. When
+    Colors: unconstrained=black, co-live=orange, dual-live=blue. Unsafe edges
+    are omitted unless ``include_unsafe``, in which case they are red. When
     ``mark_changes`` is True and ``orig_env`` is given, edges whose category
     differs from ``orig_env`` are dotted.
     """
     aut = build_dot_automaton(
-        Sys, edges, envp, orig_env=orig_env, mark_changes=mark_changes
+        Sys,
+        edges,
+        envp,
+        orig_env=orig_env,
+        mark_changes=mark_changes,
+        include_unsafe=include_unsafe,
     )
     aut = minimize_dot_automaton(aut)
 
-    colors = "unconstrained=black; co-live=orange; dual-live=blue (unsafe omitted)"
+    if include_unsafe:
+        colors = "unconstrained=black; co-live=orange; dual-live=blue; unsafe=red"
+    else:
+        colors = "unconstrained=black; co-live=orange; dual-live=blue (unsafe omitted)"
     if assumption_idx is None:
         legend = f"environment\\n{colors}"
     elif mark_changes and orig_env is not None:
@@ -448,6 +469,7 @@ def export_delta(
     write_hoa: bool,
     write_dot: bool,
     orig_env: Optional[EnvTriple],
+    include_unsafe: bool = False,
 ) -> int:
     """Write HOA and/or DOT files for each parsed Δ member. Return count written."""
     assumptions = parse_delta_text(delta_text)
@@ -472,7 +494,13 @@ def export_delta(
             n += 1
         if write_dot:
             dot = emit_assumption_dot(
-                Sys, edges, envp, i, orig_env=orig_env, mark_changes=True
+                Sys,
+                edges,
+                envp,
+                i,
+                orig_env=orig_env,
+                mark_changes=True,
+                include_unsafe=include_unsafe,
             )
             path = os.path.join(output_dir, f"env_{i}.dot")
             with open(path, "w", encoding="utf-8") as f:
@@ -562,7 +590,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help=(
             "Write a minimized DOT per Δ member under -o/--output "
-            "(unsafe edges omitted; category colors; dotted=changed vs --env)"
+            "(unsafe edges omitted unless --include-unsafe; category colors; "
+            "dotted=changed vs --env)"
+        ),
+    )
+    parser.add_argument(
+        "--include-unsafe",
+        action="store_true",
+        help=(
+            "With --dot / --viz-env, draw unsafe edges in red instead of "
+            "omitting them. Has no effect on --hoa."
         ),
     )
     parser.add_argument(
@@ -570,8 +607,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help=(
             "Print a minimized category-colored DOT of --env to stdout "
-            "(requires --sys and --env; unsafe edges omitted; no change "
-            "highlighting; does not run computeRobustness)"
+            "(requires --sys and --env; unsafe edges omitted unless "
+            "--include-unsafe; no change highlighting; does not run "
+            "computeRobustness)"
         ),
     )
     parser.add_argument(
@@ -648,7 +686,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         assert env is not None
         sys.stdout.write(
             emit_assumption_dot(
-                Sys, edges, env, assumption_idx=None, mark_changes=False
+                Sys,
+                edges,
+                env,
+                assumption_idx=None,
+                mark_changes=False,
+                include_unsafe=args.include_unsafe,
             )
         )
         return 0
@@ -710,6 +753,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 write_hoa=args.hoa,
                 write_dot=args.dot,
                 orig_env=env,
+                include_unsafe=args.include_unsafe,
             )
         except Exception as exc:
             print(f"error: failed to export Δ: {exc}", file=sys.stderr)
