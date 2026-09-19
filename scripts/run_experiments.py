@@ -45,6 +45,7 @@ _BASE: List[Tuple[str, str, List[str]]] = [
             "G(lock_unit -> F(start_dispense))",
         ],
     ),
+    ("pump", "all", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_all.hoa"]),
     ("therac25", "safety", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_safe.hoa"]),
     ("therac25", "live_e", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_live_e.hoa"]),
     ("therac25", "live_x", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_live_x.hoa"]),
@@ -87,6 +88,20 @@ _BASE: List[Tuple[str, str, List[str]]] = [
             "env_min.hoa",
         ],
     ),
+    (
+        "oyster",
+        "all",
+        [
+            "--sys",
+            "sys.hoa",
+            "--env",
+            "env.hoa",
+            "--ltl",
+            "G(!clashCharge.0 & !clashCharge.1) & G(enter.0 -> F(leave.0)) & G(enter.1 -> F(leave.1))",
+            "--env-min",
+            "env_min.hoa",
+        ],
+    ),
     ("voting", "safety", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_cfm.hoa"]),
     (
         "voting",
@@ -110,6 +125,18 @@ _BASE: List[Tuple[str, str, List[str]]] = [
             "env.hoa",
             "--ltl",
             "G(v.enter -> F(v.exit))",
+        ],
+    ),
+    (
+        "voting",
+        "all",
+        [
+            "--sys",
+            "sys.hoa",
+            "--env",
+            "env.hoa",
+            "--ltl",
+            "G(pass -> (!v.exit W cfm)) & G(pass -> (!v.exit U cfm)) & G(v.enter -> F(v.exit))",
         ],
     ),
 ]
@@ -137,7 +164,7 @@ _EXPERIMENT_DISPLAY = {
     "naive_fix": "Naive Fix",
     "robust_fix": "Robust Fix",
     "liveness": "Liveness",
-    "weak_liveness": "Weak Liveness",
+    "weak_liveness": "Liveness Exit",
 }
 
 _CSV_FIELDS = [
