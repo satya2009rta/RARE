@@ -368,7 +368,8 @@ usually faster.
 ## Reproducing Table 1
 
 `results.csv` contains Table 1 as reported in the paper. To reproduce it, run the following, which overwrites
-`results.csv` (expected run time: about five hours, most of which are timeouts of 20 minutes):
+`results.csv` (expected run time: about five hours, most of which are timeouts of 20 minutes; with the option
+`--timeout 30`, which sets a timeout of 30 seconds, about 8 minutes):
 
 ```bash
 python reproduce_table.py
