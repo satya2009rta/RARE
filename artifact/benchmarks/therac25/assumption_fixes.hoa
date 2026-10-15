@@ -1,5 +1,5 @@
 HOA: v1
-name: "sys_fix_env"
+name: "assumption_fixes"
 States: 16
 Start: 0
 AP: 10 "x" "e" "enter" "up" "beamReady" "b" "fireXray" "fireElectron" "rotate" "stutter"

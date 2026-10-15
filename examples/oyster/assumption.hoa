@@ -1,5 +1,5 @@
 HOA: v1
-name: "env"
+name: "assumption"
 States: 16
 Start: 0
 AP: 8 "enter.0" "enter.1" "leave.0" "leave.1" "charge.0" "charge.1" "clashCharge.0" "clashCharge.1"

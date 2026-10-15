@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Lift an abstract environment HOA onto a system automaton's state space.
 
-`computeRobustness.py` expects `--env` / `--env-min` HOA files to use the **same
+`computeRobustness.py` expects `--assumption` / `--bound` HOA files to use the **same
 state numbering**, **same atomic propositions**, and **exact (src, dst, guard)**
 transitions as the system. Abstract env machines often live on a smaller state
 space with a subset of the APs (e.g. an FSP process). This script projects such
@@ -32,7 +32,7 @@ untagged unless the abstract env itself marked them `{0}`/`{1}`/`{2}`.
 
 Marks have the same meaning as in `computeRobustness.py`:
 
-    {0} = unsafe (U)    {1} = co-live (C)    {2} = dual-live (D)
+    {0} = unsafe (S)    {1} = co-live (C)    {2} = dual-live (L)
 
 AP alignment is by **name**: every env AP must appear in the system. Index order
 may differ. Actions use the exclusive-AP convention (unique positive AP = action).
@@ -45,8 +45,8 @@ Caveats
 
 Usage
 -----
-    python lift_env_hoa.py --sys sys.hoa --env env.hoa --out env_sys.hoa
-    python lift_env_hoa.py --sys sys.hoa --env env.hoa --out env_sys.hoa --check -v
+    python lift_env_hoa.py --sys sys.hoa --env env.hoa --out assumption.hoa
+    python lift_env_hoa.py --sys sys.hoa --env env.hoa --out assumption.hoa --check -v
 """
 
 from __future__ import annotations

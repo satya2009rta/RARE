@@ -1,21 +1,14 @@
 #!/bin/bash
+# Robustness comparisons of the Therac-25 case study.
+cd "$(dirname "$0")"
 
-echo "A: sys"
-echo "B: sys_naive_fix"
-python ../../computeRobustness.py --sys sys.hoa --compareSys sys_naive_fix.hoa --spec p_all.hoa --method dualize --env env_fixes.hoa | grep 'Verdict:'
+python3 ../../computeRobustness.py --sys sys.hoa --compare-sys sys_naive_fix.hoa --spec p_all.hoa --assumption assumption_fixes.hoa --method dualize | grep -E "^(Sys[12] =|Verdict:)"
 echo
 
-echo "A: sys"
-echo "B: sys_robust_fix"
-python ../../computeRobustness.py --sys sys.hoa --compareSys sys_robust_fix.hoa --spec p_all.hoa --method dualize --env env_fixes.hoa | grep 'Verdict:'
+python3 ../../computeRobustness.py --sys sys.hoa --compare-sys sys_robust_fix.hoa --spec p_all.hoa --assumption assumption_fixes.hoa --method dualize | grep -E "^(Sys[12] =|Verdict:)"
 echo
 
-echo "A: sys_naive_fix"
-echo "B: sys_robust_fix"
-python ../../computeRobustness.py --sys sys_naive_fix.hoa --compareSys sys_robust_fix.hoa --spec p_all.hoa --method dualize --env env_fixes.hoa | grep 'Verdict:'
+python3 ../../computeRobustness.py --sys sys_naive_fix.hoa --compare-sys sys_robust_fix.hoa --spec p_all.hoa --assumption assumption_fixes.hoa --method dualize | grep -E "^(Sys[12] =|Verdict:)"
 echo
 
-echo "A: sys_therac20"
-echo "B: sys_robust_fix"
-python ../../computeRobustness.py --sys sys_therac20.hoa --compareSys sys_robust_fix.hoa --spec p_all.hoa --method dualize --env env_therac20_robust.hoa | grep 'Verdict:'
-echo
+python3 ../../computeRobustness.py --sys sys_therac20.hoa --compare-sys sys_robust_fix.hoa --spec p_all.hoa --assumption assumption_therac20.hoa --method dualize | grep -E "^(Sys[12] =|Verdict:)"

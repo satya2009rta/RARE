@@ -3,10 +3,10 @@
 
 Checks (abort with an error message on failure)
 ----------------------------------------------
-1. ``--env`` / ``--env-min`` / ``--env-max`` (when given) use the system state
+1. ``--assumption`` / ``--bound`` (when given) use the system state
    space and tag transitions with ``{0}`` (unsafe), ``{1}`` (co-live), or
-   ``{2}`` (dual-live). ``--env-min`` and ``--env-max`` accept several files.
-2. Under the restrictions of ``--env``, ``--sys`` satisfies the given property.
+   ``{2}`` (dual-live). ``--bound`` accepts several files.
+2. Under the restrictions of ``--assumption``, ``--sys`` satisfies the given property.
 3. ``--sys`` uses exclusive APs (exactly one positive AP per transition).
 
 Then the same arguments are handed to ``computeRobustness.py`` (stdout is shown).
@@ -21,22 +21,22 @@ Optional export (``-o`` / ``--output``, default ``out/``)
   under that assumption (unsafe edges omitted unless ``--include-unsafe``).
   Edge labels keep only the true AP. Colors: unconstrained=black, co-live=orange,
   dual-live=blue, unsafe=red (when shown). Edges whose category differs from
-  ``--env`` are drawn dotted; others solid.
-* ``--include-unsafe`` : with ``--dot`` / ``--viz-env``, draw unsafe edges in red
+  ``--assumption`` are drawn dotted; others solid.
+* ``--include-unsafe`` : with ``--dot`` / ``--viz-assumption``, draw unsafe edges in red
   instead of dropping them.
-* ``--viz-env`` : with ``--sys`` and ``--env``, print a minimized, category-colored
+* ``--viz-assumption`` : with ``--sys`` and ``--assumption``, print a minimized, category-colored
   DOT of the environment to stdout (unsafe edges omitted unless
   ``--include-unsafe``; no dotted edges; does not run computeRobustness).
 
 Usage
 -----
     python scripts/viz.py --sys examples/system.hoa --ltl 'G(a -> Fb)' \\
-        --env examples/env_system.hoa --hoa --dot
+        --assumption examples/assumption_system.hoa --hoa --dot
 
     python scripts/viz.py --sys examples/system.hoa --spec examples/spec.hoa \\
         --dualize --hoa -o out/
 
-    python scripts/viz.py --sys sys.hoa --env env.hoa --viz-env
+    python scripts/viz.py --sys sys.hoa --assumption assumption.hoa --viz-assumption
 """
 
 from __future__ import annotations
@@ -215,7 +215,7 @@ def build_dot_automaton(
     """Automaton for DOT export: category encoded in auxiliary APs.
 
     Unsafe edges are dropped unless ``include_unsafe``. Co-live / dual-live /
-    unsafe / ``changed vs --env`` are forced-true auxiliary APs on the edge
+    unsafe / ``changed vs --assumption`` are forced-true auxiliary APs on the edge
     guard so ``minimize_monitor`` (and similar) preserve those distinctions.
     Unreachable states are purged before return.
     """
@@ -387,7 +387,7 @@ def emit_assumption_dot(
         legend = f"environment\\n{colors}"
     elif mark_changes and orig_env is not None:
         legend = (
-            f"assumption {assumption_idx}\\n{colors}; dotted=changed vs --env"
+            f"assumption {assumption_idx}\\n{colors}; dotted=changed vs --assumption"
         )
     else:
         legend = f"assumption {assumption_idx}\\n{colors}"
@@ -513,7 +513,7 @@ def export_delta(
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Validate env/sys inputs, run computeRobustness.py, and optionally "
+            "Validate assumption/sys inputs, run computeRobustness.py, and optionally "
             "export each Δ member as minimized HOA and/or colored DOT."
         )
     )
@@ -527,36 +527,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     group.add_argument("--spec", help="Specification automaton file in HOA format")
     group.add_argument("--ltl", help="LTL formula as specification (string in quotes)")
     parser.add_argument(
-        "--env",
+        "--assumption",
         metavar="FILE",
         default=None,
         help=(
-            "Environment HOA overlay (same state space as --sys; tags "
-            "{0}=unsafe, {1}=co-live, {2}=dual-live). Bounds relaxations from above."
+            "Assumption HOA overlay (same state space as --sys; tags "
+            "{0}=unsafe, {1}=co-live, {2}=dual-live)."
         ),
     )
     parser.add_argument(
-        "--env-min",
+        "--bound",
         metavar="FILE",
         nargs="+",
         default=None,
         help=(
-            "One or more minimum assumption HOA overlays (same format as "
-            "--env). Several files are combined by union into a single "
-            "env_min (passed through to computeRobustness.py)."
-        ),
-    )
-    parser.add_argument(
-        "--env-max",
-        metavar="FILE",
-        nargs="+",
-        default=None,
-        help=(
-            "One or more maximum assumption HOA overlays (same format as "
-            "--env). Several files are combined by intersection -- together "
-            "with --env, if given -- into a single env_max (passed through "
-            "to computeRobustness.py). Bounds the search only; not used as "
-            "the reference for change highlighting."
+            "One or more relaxation bound HOA overlays (same format as "
+            "--assumption), passed through to computeRobustness.py."
         ),
     )
     parser.add_argument(
@@ -565,7 +551,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Use the dualize search strategy (passed as --method dualize).",
     )
     parser.add_argument(
-        "--max_size",
+        "--max-size",
+        dest="max_size",
         type=int,
         default=None,
         help="Limit the size of Δ (passed to computeRobustness.py)",
@@ -573,7 +560,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--include-invalid",
         action="store_true",
-        help="Include invalid (non-implementable) environments in Δ",
+        help="Include invalid relaxations in Δ",
     )
     parser.add_argument(
         "--debug",
@@ -591,23 +578,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         help=(
             "Write a minimized DOT per Δ member under -o/--output "
             "(unsafe edges omitted unless --include-unsafe; category colors; "
-            "dotted=changed vs --env)"
+            "dotted=changed vs --assumption)"
         ),
     )
     parser.add_argument(
         "--include-unsafe",
         action="store_true",
         help=(
-            "With --dot / --viz-env, draw unsafe edges in red instead of "
+            "With --dot / --viz-assumption, draw unsafe edges in red instead of "
             "omitting them. Has no effect on --hoa."
         ),
     )
     parser.add_argument(
-        "--viz-env",
+        "--viz-assumption",
         action="store_true",
         help=(
-            "Print a minimized category-colored DOT of --env to stdout "
-            "(requires --sys and --env; unsafe edges omitted unless "
+            "Print a minimized category-colored DOT of --assumption to stdout "
+            "(requires --sys and --assumption; unsafe edges omitted unless "
             "--include-unsafe; no change highlighting; does not run "
             "computeRobustness)"
         ),
@@ -622,10 +609,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     args = parser.parse_args(argv)
 
-    if not args.viz_env and args.spec is None and args.ltl is None:
-        parser.error("one of --spec or --ltl is required (unless using --viz-env)")
-    if args.viz_env and args.env is None:
-        parser.error("--viz-env requires --env")
+    if not args.viz_assumption and args.spec is None and args.ltl is None:
+        parser.error("one of --spec or --ltl is required (unless using --viz-assumption)")
+    if args.viz_assumption and args.assumption is None:
+        parser.error("--viz-assumption requires --assumption")
 
     for p in args.sys:
         if not os.path.isfile(p):
@@ -634,20 +621,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.spec is not None and not os.path.isfile(args.spec):
         print(f"error: spec HOA not found: {args.spec}", file=sys.stderr)
         return 1
-    if args.env is not None and not os.path.isfile(args.env):
-        print(f"error: env HOA not found: {args.env}", file=sys.stderr)
+    if args.assumption is not None and not os.path.isfile(args.assumption):
+        print(f"error: assumption HOA not found: {args.assumption}", file=sys.stderr)
         return 1
-    if args.env_min is not None:
-        for p in args.env_min:
+    if args.bound is not None:
+        for p in args.bound:
             if not os.path.isfile(p):
-                print(f"error: env-min HOA not found: {p}", file=sys.stderr)
+                print(f"error: bound HOA not found: {p}", file=sys.stderr)
                 return 1
-    if args.env_max is not None:
-        for p in args.env_max:
-            if not os.path.isfile(p):
-                print(f"error: env-max HOA not found: {p}", file=sys.stderr)
-                return 1
-    if not args.viz_env and not _COMPUTE.is_file():
+    if not args.viz_assumption and not _COMPUTE.is_file():
         print(f"error: missing computeRobustness.py at {_COMPUTE}", file=sys.stderr)
         return 1
 
@@ -666,23 +648,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # 1. Validate env / env-min / env-max overlay format.
+    # 1. Validate assumption / bound overlay format.
     env: Optional[EnvTriple] = None
     try:
-        if args.env is not None:
-            env = validate_env_overlay(args.env, Sys, edges, what="--env")
-        if args.env_min is not None:
-            for p in args.env_min:
-                validate_env_overlay(p, Sys, edges, what="--env-min")
-        if args.env_max is not None:
-            for p in args.env_max:
-                validate_env_overlay(p, Sys, edges, what="--env-max")
+        if args.assumption is not None:
+            env = validate_env_overlay(args.assumption, Sys, edges, what="--assumption")
+        if args.bound is not None:
+            for p in args.bound:
+                validate_env_overlay(p, Sys, edges, what="--bound")
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    # --viz-env: print the environment DOT and exit (no robustness run).
-    if args.viz_env:
+    # --viz-assumption: print the assumption DOT and exit (no robustness run).
+    if args.viz_assumption:
         assert env is not None
         sys.stdout.write(
             emit_assumption_dot(
@@ -696,8 +675,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         return 0
 
-    # 2. Sys under --env must satisfy the property.
-    if args.env is not None:
+    # 2. Sys under --assumption must satisfy the property.
+    if args.assumption is not None:
         try:
             Spec = load_spec(args.spec, args.ltl)
         except Exception as exc:
@@ -707,7 +686,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not checkRobustness(Sys, Spec, env):
             print(
                 "error: the system does not satisfy the given property "
-                "under the restrictions of --env",
+                "under the restrictions of --assumption",
                 file=sys.stderr,
             )
             return 1
@@ -718,16 +697,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         cmd += ["--spec", args.spec]
     else:
         cmd += ["--ltl", args.ltl]
-    if args.env is not None:
-        cmd += ["--env", args.env]
-    if args.env_min is not None:
-        cmd += ["--env-min", *args.env_min]
-    if args.env_max is not None:
-        cmd += ["--env-max", *args.env_max]
+    if args.assumption is not None:
+        cmd += ["--assumption", args.assumption]
+    if args.bound is not None:
+        cmd += ["--bound", *args.bound]
     if args.dualize:
         cmd += ["--method", "dualize"]
     if args.max_size is not None:
-        cmd += ["--max_size", str(args.max_size)]
+        cmd += ["--max-size", str(args.max_size)]
     if args.include_invalid:
         cmd.append("--include-invalid")
     if args.debug:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Run case-study robustness experiments (dualize + bfs) and write results.
+"""Run case-study robustness experiments (dualize + top-down) and write results.
 
 Each active case-study .sh (excluding compose.sh) is run twice: once with
---dualize and once without (bfs). Child stdout/stderr go to log files only;
+--dualize and once without (top-down). Child stdout/stderr go to log files only;
 the runner prints the command being executed as a progress tracker, then
 writes results.csv, a LaTeX results.txt, and an ASCII table to stdout.
 """
@@ -27,38 +27,38 @@ _ROOT = _SCRIPTS.parent
 _VIZ = _SCRIPTS / "viz.py"
 _EXAMPLES = _ROOT / "examples"
 
-_DELTA_RE = re.compile(r"Total robust assumptions found:\s*(\d+)")
+_DELTA_RE = re.compile(r"Number of maximal relaxations:\s*(\d+)")
 _STATES_RE = re.compile(r"^States:\s*(\d+)\s*$", re.MULTILINE)
 
 # (case, property, viz.py args without --dualize/--dot)
 _BASE: List[Tuple[str, str, List[str]]] = [
-    ("pump", "safety", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_safe.hoa"]),
+    ("pump", "safety", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_safe.hoa"]),
     (
         "pump",
         "liveness",
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(lock_unit -> F(start_dispense))",
         ],
     ),
-    ("pump", "all", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_all.hoa"]),
-    ("therac25", "safety", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_safe.hoa"]),
-    ("therac25", "live_e", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_live_e.hoa"]),
-    ("therac25", "live_x", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_live_x.hoa"]),
-    ("therac25", "all", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_all.hoa"]),
+    ("pump", "all", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_all.hoa"]),
+    ("therac25", "safety", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_safe.hoa"]),
+    ("therac25", "live_e", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_live_e.hoa"]),
+    ("therac25", "live_x", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_live_x.hoa"]),
+    ("therac25", "all", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_all.hoa"]),
     (
         "therac25",
         "naive_fix",
-        ["--sys", "sys_naive_fix.hoa", "--env", "env_naive_fix.hoa", "--spec", "p_all.hoa"],
+        ["--sys", "sys_naive_fix.hoa", "--assumption", "assumption_naive_fix.hoa", "--spec", "p_all.hoa"],
     ),
     (
         "therac25",
         "robust_fix",
-        ["--sys", "sys_robust_fix.hoa", "--env", "env_robust_fix.hoa", "--spec", "p_all.hoa"],
+        ["--sys", "sys_robust_fix.hoa", "--assumption", "assumption_robust_fix.hoa", "--spec", "p_all.hoa"],
     ),
     (
         "oyster",
@@ -66,12 +66,12 @@ _BASE: List[Tuple[str, str, List[str]]] = [
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(!clashCharge.0 & !clashCharge.1)",
-            "--env-min",
-            "env_min.hoa",
+            "--bound",
+            "bound.hoa",
         ],
     ),
     (
@@ -80,12 +80,12 @@ _BASE: List[Tuple[str, str, List[str]]] = [
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(enter.0 -> F(leave.0)) & G(enter.1 -> F(leave.1))",
-            "--env-min",
-            "env_min.hoa",
+            "--bound",
+            "bound.hoa",
         ],
     ),
     (
@@ -94,23 +94,23 @@ _BASE: List[Tuple[str, str, List[str]]] = [
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(!clashCharge.0 & !clashCharge.1) & G(enter.0 -> F(leave.0)) & G(enter.1 -> F(leave.1))",
-            "--env-min",
-            "env_min.hoa",
+            "--bound",
+            "bound.hoa",
         ],
     ),
-    ("voting", "safety", ["--sys", "sys.hoa", "--env", "env.hoa", "--spec", "p_cfm.hoa"]),
+    ("voting", "safety", ["--sys", "sys.hoa", "--assumption", "assumption.hoa", "--spec", "p_cfm.hoa"]),
     (
         "voting",
         "liveness",
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(pass -> (!v.exit U cfm))",
         ],
@@ -121,8 +121,8 @@ _BASE: List[Tuple[str, str, List[str]]] = [
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(v.enter -> F(v.exit))",
         ],
@@ -133,8 +133,8 @@ _BASE: List[Tuple[str, str, List[str]]] = [
         [
             "--sys",
             "sys.hoa",
-            "--env",
-            "env.hoa",
+            "--assumption",
+            "assumption.hoa",
             "--ltl",
             "G(pass -> (!v.exit W cfm)) & G(pass -> (!v.exit U cfm)) & G(v.enter -> F(v.exit))",
         ],
@@ -145,8 +145,8 @@ _BASE_BY_KEY: Dict[Tuple[str, str], List[str]] = {
     (case, prop): args for case, prop, args in _BASE
 }
 
-# bfs first, then dualize (execution order)
-_ALGORITHMS = ("bfs", "dualize")
+# top-down first, then dualize (execution order)
+_ALGORITHMS = ("top-down", "dualize")
 
 # Display order and labels for the paper-style results table
 _CASE_ORDER = ("therac25", "voting", "oyster", "pump")
@@ -172,7 +172,7 @@ _CSV_FIELDS = [
     "Experiment",
     "|Q|",
     "|Δ|",
-    "BFS (s)",
+    "Top-Down (s)",
     "Dualize (s)",
 ]
 
@@ -219,7 +219,7 @@ class TableRow:
 
 
 def expand_runs() -> List[RunSpec]:
-    """All bfs runs first (case-study order), then all dualize runs."""
+    """All top-down runs first (case-study order), then all dualize runs."""
     runs: List[RunSpec] = []
     for algo in _ALGORITHMS:
         for case, prop, base_args in _BASE:
@@ -334,7 +334,7 @@ def build_table_rows(results: Sequence[RunResult]) -> List[TableRow]:
         pair = by_key.get((case, prop))
         if not pair:
             continue
-        bfs = pair.get("bfs")
+        bfs = pair.get("top-down")
         dualize = pair.get("dualize")
         rows.append(
             TableRow(
@@ -397,7 +397,7 @@ def format_latex(rows: Sequence[TableRow], timeout_s: float) -> str:
         r"        \label{tab:results}",
         r"        \begin{tabular}{llrrrr}",
         r"            \toprule",
-        r"            Case Study & Experiment & $|Q|$ & $|\Delta|$ & BFS (s) & Dualize (s) \\",
+        r"            Case Study & Experiment & $|Q|$ & $|\Delta|$ & Top-Down (s) & Dualize (s) \\",
         r"            \midrule",
     ]
     groups = grouped_rows(rows)
@@ -481,7 +481,7 @@ def write_csv(path: Path, rows: Sequence[TableRow]) -> None:
                         "Experiment": row.experiment_display,
                         "|Q|": row.q,
                         "|Δ|": row.delta,
-                        "BFS (s)": row.bfs_s,
+                        "Top-Down (s)": row.bfs_s,
                         "Dualize (s)": row.dualize_s,
                     }
                 )

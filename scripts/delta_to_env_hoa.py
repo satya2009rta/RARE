@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Convert computeRobustness Δ text + system HOA into environment HOA or DOT files.
 
-Each member of Δ is an assumption (U, C, D) over system edges. This script builds,
+Each member of Δ is an assumption (S, C, L) over system edges. This script builds,
 for each assumption, an automaton whose language is exactly the infinite behaviors
 of the system allowed under that assumption:
 
-  * unsafe (U) edges are removed;
-  * co-live (C) and dual-live (D) constraints are encoded as Streett acceptance,
+  * unsafe (S) edges are removed;
+  * co-live (C) and dual-live (L) constraints are encoded as Streett acceptance,
     using the same encoding as ``checkRobustness`` in ``robustness.py``.
 
 By default the automaton is minimized with Spot (``postprocess``). If that fails,
@@ -17,27 +17,27 @@ With ``--exclusive-ap``, negated literals are also stripped from output edge
 guards (e.g. ``[!1&!2&3]`` → ``[3]``), matching exclusive-AP LTS conventions.
 
 ``--dot`` writes Graphviz DOT instead of HOA. DOT mode keeps the system's state
-numbering (no minimization) so the graph stays readable. With ``--dot --env``,
+numbering (no minimization) so the graph stays readable. With ``--dot --assumption``,
 edges relaxed relative to the original assumption are highlighted by their
 *new* Δ category:
 
-  * new co-live (C\\U)   → orange dotted
-  * new dual-live (D\\C) → blue
+  * new co-live (C\\S)   → orange dotted
+  * new dual-live (L\\C) → blue
   * new unconstrained    → black dotted
 
 So e.g. an edge that moves unsafe→dual-live is kept in the environment graph
 and drawn blue (not omitted as a plain "extra" edge).
 
-``--env-min`` (overlay HOA from ``lift_env_min_hoa.py``) strengthens each Δ
+``--bound`` (relaxation bound overlay HOA) strengthens each Δ
 assumption before export: filter-forbidden edges stay constrained, so they are
 not highlighted as unconstrained relaxations.
 
 ``--highlight-delta`` writes the older Δ-overlay DOT view (full system graph with
-U / C\\U / D\\C edges restyled). Combine with ``--delta-only`` to emit only those
+S / C\\S / L\\C edges restyled). Combine with ``--delta-only`` to emit only those
 Δ edges.
 
 HOA outputs are standalone environment automata (over the system's APs), *not*
-the tagged overlay format expected by ``computeRobustness.py --env`` /
+the tagged overlay format expected by ``computeRobustness.py --assumption`` /
 ``parse_env_hoa``; use ``lift_env_hoa.py`` / ``format_env_hoa`` for that.
 
 Usage
@@ -45,7 +45,7 @@ Usage
     python delta_to_env_hoa.py --sys system.hoa --delta robustness.txt -o envs/
     python delta_to_env_hoa.py --sys system.hoa --delta robustness.txt -o envs/ --max 3
     python delta_to_env_hoa.py --sys system.hoa --delta robustness.txt -o envs/ \\
-        --dot --env env.hoa --exclusive-ap
+        --dot --assumption assumption.hoa --exclusive-ap
     python delta_to_env_hoa.py --sys system.hoa --delta robustness.txt -o dots/ \\
         --highlight-delta
     python computeRobustness.py --sys system.hoa --ltl 'GFb' | \\
@@ -83,19 +83,19 @@ EnvTriple = Tuple[frozenset, frozenset, frozenset]  # (U, C, D), cumulative
 # AP name pattern matching hoa_to_lts_dot.sh
 _NEG_AP = r"![A-Za-z_][A-Za-z0-9_.]*"
 _EDGE_RE = re.compile(r"^(\d+)\s*--\[(.*)\]-->\s*(\d+)$")
-_BUCKET_RE = re.compile(r"^(U|C\\U|D\\C):\s*\[(.*)\]\s*$")
+_BUCKET_RE = re.compile(r"^(S|C\\S|L\\C):\s*\[(.*)\]\s*$")
 
 # Highlight styles for --highlight-delta (absolute Δ buckets).
 _DELTA_STYLES = {
-    "U": {"color": "red", "style": "dashed"},
-    "C\\U": {"color": "orange", "style": "dotted"},
-    "D\\C": {"color": "blue", "penwidth": "2"},
+    "S": {"color": "red", "style": "dashed"},
+    "C\\S": {"color": "orange", "style": "dotted"},
+    "L\\C": {"color": "blue", "penwidth": "2"},
 }
 
-# Styles for edges relaxed vs. --env, keyed by new level in Δ.
+# Styles for edges relaxed vs. --assumption, keyed by new level in Δ.
 _RELAX_STYLES = {
-    2: {"color": "orange", "style": "dotted"},  # co-live (C\U)
-    1: {"color": "blue", "penwidth": "2"},  # dual-live (D\C)
+    2: {"color": "orange", "style": "dotted"},  # co-live (C\S)
+    1: {"color": "blue", "penwidth": "2"},  # dual-live (L\C)
     0: {"color": "black", "style": "dotted"},  # unconstrained
 }
 
@@ -116,11 +116,11 @@ class Assumption:
     def all_edges(self) -> List[Tuple[str, ParsedEdge]]:
         out: List[Tuple[str, ParsedEdge]] = []
         for e in self.U:
-            out.append(("U", e))
+            out.append(("S", e))
         for e in self.C:
-            out.append(("C\\U", e))
+            out.append(("C\\S", e))
         for e in self.D:
-            out.append(("D\\C", e))
+            out.append(("L\\C", e))
         return out
 
 
@@ -155,11 +155,11 @@ def _parse_edge_list(body: str) -> List[ParsedEdge]:
 
 
 def parse_delta_text(text: str) -> List[Assumption]:
-    """Parse printed 'Robust assumptions Δ:' output into assumption list."""
+    """Parse printed 'Robustness Δ:' output into assumption list."""
     lines = text.splitlines()
     start = 0
     for i, line in enumerate(lines):
-        if line.strip().startswith("Robust assumptions"):
+        if line.strip().startswith("Robustness Δ"):
             start = i + 1
             break
 
@@ -176,13 +176,13 @@ def parse_delta_text(text: str) -> List[Assumption]:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith("Total robust assumptions"):
+        if stripped.startswith("Number of maximal relaxations"):
             flush()
             break
         if stripped == "---":
             flush()
             continue
-        if stripped.startswith("[") and not stripped.startswith("U:"):
+        if stripped.startswith("[") and not stripped.startswith("S:"):
             continue
 
         m = _BUCKET_RE.match(stripped)
@@ -192,9 +192,9 @@ def parse_delta_text(text: str) -> List[Assumption]:
             current = Assumption()
         bucket, body = m.group(1), m.group(2)
         edges = _parse_edge_list(body)
-        if bucket == "U":
+        if bucket == "S":
             current.U = edges
-        elif bucket == "C\\U":
+        elif bucket == "C\\S":
             current.C = edges
         else:
             current.D = edges
@@ -232,7 +232,7 @@ def load_system(sys_paths: Sequence[str], exclusive_ap: bool = False):
 
 
 def assumption_to_envp(assumption: Assumption, Sys, edges) -> EnvTriple:
-    """Map a parsed Δ assumption (U / C\\U / D\\C edges) to cumulative (U, C, D)."""
+    """Map a parsed Δ assumption (S / C\\S / L\\C edges) to cumulative (U, C, D)."""
     U: Set[int] = set()
     C: Set[int] = set()
     D: Set[int] = set()
@@ -484,7 +484,7 @@ def emit_env_dot(
     if orig_env is not None:
         legend = (
             f"environment {assumption_idx}\\n"
-            "relaxed vs. --env: "
+            "relaxed vs. --assumption: "
             "unconstrained=black dotted; "
             "dual-live=blue; "
             "co-live=orange dotted"
@@ -578,7 +578,7 @@ def emit_delta_only_dot(assumption: Assumption, assumption_idx: int, Sys) -> str
 def emit_full_system_dot(
     assumption: Assumption, assumption_idx: int, Sys, edges
 ) -> str:
-    """Full system DOT with U / C\\U / D\\C edges highlighted by category."""
+    """Full system DOT with S / C\\S / L\\C edges highlighted by category."""
     bucket_of: Dict[int, str] = {}
     for bucket, pe in assumption.all_edges():
         matched = match_transition(pe.src, pe.dst, pe.guard, Sys, edges)
@@ -610,7 +610,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Convert computeRobustness Δ text + system HOA into environment "
-            "HOA or DOT files (one per robust assumption)."
+            "HOA or DOT files (one per maximal relaxation)."
         )
     )
     parser.add_argument(
@@ -622,7 +622,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--delta",
         required=True,
-        help="Text file with printed Robust assumptions Δ (use '-' for stdin)",
+        help="Text file with the printed robustness Δ (use '-' for stdin)",
     )
     parser.add_argument(
         "-o",
@@ -651,8 +651,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help=(
             "Write Graphviz DOT files instead of HOA (environment graphs with "
-            "U edges removed). Keeps system state numbering (skips minimization). "
-            "See also --env."
+            "unsafe edges removed). Keeps system state numbering (skips minimization). "
+            "See also --assumption."
         ),
     )
     parser.add_argument(
@@ -660,7 +660,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         action="store_true",
         help=(
             "Write Δ-overlay DOT files (assumption_i.dot): full system graph "
-            "with U / C\\U / D\\C edges highlighted. Mutually exclusive with --dot."
+            "with S / C\\S / L\\C edges highlighted. Mutually exclusive with --dot."
         ),
     )
     parser.add_argument(
@@ -669,24 +669,24 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="With --highlight-delta: emit only Δ edges (default: full system).",
     )
     parser.add_argument(
-        "--env",
+        "--assumption",
         default=None,
         metavar="FILE",
         help=(
-            "Original environment HOA passed to computeRobustness.py --env. "
+            "Assumption HOA passed to computeRobustness.py --assumption. "
             "Only valid with --dot: highlight edges relaxed relative to this "
             "assumption, styled by their new Δ category "
             "(unconstrained=black dotted, dual-live=blue, co-live=orange dotted)."
         ),
     )
     parser.add_argument(
-        "--env-min",
+        "--bound",
         default=None,
         metavar="FILE",
         help=(
-            "Env-min filter HOA in computeRobustness overlay format (e.g. from "
-            "lift_env_min_hoa.py). Strengthens each Δ assumption before export "
-            "so filter-forbidden edges stay constrained."
+            "Relaxation bound HOA in computeRobustness overlay format. "
+            "Strengthens each Δ assumption before export so that edges "
+            "constrained by the bound stay constrained."
         ),
     )
     parser.add_argument(
@@ -706,16 +706,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--dot and --highlight-delta are mutually exclusive")
     if args.delta_only and not args.highlight_delta:
         parser.error("--delta-only requires --highlight-delta")
-    if args.env is not None and not args.dot:
-        parser.error("--env requires --dot")
+    if args.assumption is not None and not args.dot:
+        parser.error("--assumption requires --dot")
 
     for p in args.sys:
         if not os.path.isfile(p):
             print(f"error: system HOA not found: {p}", file=sys.stderr)
             return 1
 
-    if args.env is not None and not os.path.isfile(args.env):
-        print(f"error: env HOA not found: {args.env}", file=sys.stderr)
+    if args.assumption is not None and not os.path.isfile(args.assumption):
+        print(f"error: assumption HOA not found: {args.assumption}", file=sys.stderr)
         return 1
 
     if args.delta == "-":
@@ -744,12 +744,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     edges = enumerate_edges(Sys)
 
     orig_env = None
-    if args.env is not None:
-        orig_env = parse_env_hoa(args.env, Sys, edges)
+    if args.assumption is not None:
+        orig_env = parse_env_hoa(args.assumption, Sys, edges)
 
     env_min = None
-    if args.env_min is not None:
-        env_min = parse_env_hoa(args.env_min, Sys, edges)
+    if args.bound is not None:
+        env_min = parse_env_hoa(args.bound, Sys, edges)
 
     kind = (
         "Δ-overlay DOT"
