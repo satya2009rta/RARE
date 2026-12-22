@@ -43,7 +43,7 @@ python3 ../../computeRobustness.py --sys sys.hoa --assumption assumption.hoa --l
 
 `results.csv` contains Table 1 as reported in the paper. To reproduce it, run the following, which overwrites
 `results.csv` (expected run time: about five hours, most of which are timeouts of 20 minutes; with the option
-`--timeout 30`, which sets a timeout of 30 seconds, about 8 minutes):
+`--timeout 40`, which sets a timeout of 40 seconds, about 10 minutes):
 
 ```
 python3 reproduce_table.py
