@@ -10,7 +10,8 @@ import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+BENCHMARKS = os.path.dirname(os.path.abspath(__file__))  # the case studies, one folder each
+ROOT = os.path.dirname(BENCHMARKS)                       # RARE.py and library.py
 
 SYS = ["--sys", "sys.hoa", "--assumption", "assumption.hoa"]
 EXPERIMENTS = [
@@ -42,28 +43,29 @@ EXPERIMENTS = [
 
 def worker(argv):
     """Run one experiment; print |Q|, |R|, and N, and then |Δ| and the number of robustness checks."""
-    import robustness as rb
-    import computeRobustness as cr
+    sys.path.insert(0, ROOT)
+    import library as lib
+    import RARE
 
-    args = cr.build_parser().parse_args(argv)
-    Sys = cr.load_system(args.sys, args.exclusive_ap)
-    Spec = cr.load_spec(args.spec, args.ltl)
-    edges = rb.set_system(Sys)
-    env, env_min, env_max = cr.parse_bounds(Sys, edges, args)
-    hi = rb.env_to_levels(env_max) if env_max is not None else [3] * len(edges)
-    lo = rb.env_to_levels(env_min) if env_min is not None else [0] * len(edges)
+    args = RARE.build_parser().parse_args(argv)
+    Sys = RARE.load_system(args.sys, args.exclusive_ap)
+    Spec = RARE.load_spec(args.spec, args.ltl)
+    edges = lib.set_system(Sys)
+    env, env_min, env_max = RARE.parse_bounds(Sys, edges, args)
+    hi = lib.env_to_levels(env_max) if env_max is not None else [3] * len(edges)
+    lo = lib.env_to_levels(env_min) if env_min is not None else [0] * len(edges)
     n = math.prod(h - min(l, h) + 1 for l, h in zip(lo, hi))
     print(json.dumps({"Q": Sys.num_states(), "R": len(edges), "N": n}), flush=True)
 
     checks = [0]
-    check = rb.checkRobustness
+    check = lib.checkRobustness
 
     def counted(*a):
         checks[0] += 1
         return check(*a)
 
-    rb.checkRobustness = counted
-    search = rb.computeRobustness_dualize if args.method == "dualize" else rb.computeRobustness
+    lib.checkRobustness = counted
+    search = lib.computeRobustness_dualize if args.method == "dualize" else lib.computeRobustness
     stdout, sys.stdout = sys.stdout, open(os.devnull, "w")  # hide the progress output
     delta = search(Sys, Spec, env_max, env_min)
     sys.stdout = stdout
@@ -75,7 +77,7 @@ def run(directory, argv, method, timeout):
     cmd = [sys.executable, os.path.abspath(__file__), "--worker", *argv, "--method", method]
     start = time.perf_counter()
     try:
-        proc = subprocess.run(cmd, cwd=os.path.join(ROOT, "benchmarks", directory),
+        proc = subprocess.run(cmd, cwd=os.path.join(BENCHMARKS, directory),
                               capture_output=True, text=True, timeout=timeout)
         if proc.returncode != 0:
             sys.exit(proc.stderr)
@@ -96,7 +98,8 @@ def main():
     parser = argparse.ArgumentParser(description="Reproduce Table 1 as a CSV file.")
     parser.add_argument("--timeout", type=float, default=1200,
                         help="timeout per run in seconds (default: 1200, as in the paper)")
-    parser.add_argument("--output", default="results.csv", help="CSV file (default: results.csv)")
+    parser.add_argument("--output", default=os.path.join(BENCHMARKS, "table.csv"),
+                        help="CSV file (default: table.csv in the folder of this script)")
     args = parser.parse_args()
 
     with open(args.output, "w", newline="") as f:

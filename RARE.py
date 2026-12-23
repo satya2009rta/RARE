@@ -7,7 +7,7 @@ import sys
 
 import spot
 
-import robustness as rb
+import library as lib
 
 
 # ---------- Argument parsing ----------
@@ -115,38 +115,38 @@ def build_parser():
 def load_system(paths, exclusive_ap, tag=""):
     """Load the system HOA files and compose them with a synchronous product."""
     sys_auts = [next(iter(spot.automata(f))) for f in paths]
-    rb.dprint(f"[main] Loaded {len(sys_auts)} system automata{tag}. Taking product...")
+    lib.dprint(f"[main] Loaded {len(sys_auts)} system automata{tag}. Taking product...")
     Sys = sys_auts[0]
     for aut in sys_auts[1:]:
         if exclusive_ap:
             Sys = spot.product(Sys, aut, options="exclusive-ap")
         else:
             Sys = spot.product(Sys, aut)
-    if rb.DEBUG:
+    if lib.DEBUG:
         with open(os.path.join("log", f"sys{tag}.hoa"), "w") as f:
             f.write(Sys.to_str())
-        rb.dprint(f"[main] System automaton{tag} has {Sys.num_states()} states "
-                  f"and {Sys.num_edges()} edges.")
+        lib.dprint(f"[main] System automaton{tag} has {Sys.num_states()} states "
+                   f"and {Sys.num_edges()} edges.")
     return Sys
 
 
 def load_spec(spec_path, ltl, tag=""):
     """Load the specification and negate it (robustness is checked by product emptiness)."""
     if spec_path:
-        rb.dprint(f"[main] Loading specification automaton{tag} from file: {spec_path}")
+        lib.dprint(f"[main] Loading specification automaton{tag} from file: {spec_path}")
         Spec = spot.complement(next(iter(spot.automata(spec_path))))
-        rb.dprint(f"[main] (Complemented) specification automaton{tag} has "
-                  f"{Spec.num_states()} states and {Spec.num_edges()} edges.")
+        lib.dprint(f"[main] (Complemented) specification automaton{tag} has "
+                   f"{Spec.num_states()} states and {Spec.num_edges()} edges.")
     elif ltl:
-        rb.dprint(f"[main] Parsing LTL formula{tag}: {ltl}")
+        lib.dprint(f"[main] Parsing LTL formula{tag}: {ltl}")
         formula = spot.formula(f"!({ltl})")  # use negated formula
-        rb.dprint(f"[main] Translating LTL formula{tag}: {formula}")
+        lib.dprint(f"[main] Translating LTL formula{tag}: {formula}")
         Spec = spot.translate(formula)
-        rb.dprint(f"[main] Specification automaton{tag} has {Spec.num_states()} "
-                  f"states and {Spec.num_edges()} edges.")
+        lib.dprint(f"[main] Specification automaton{tag} has {Spec.num_states()} "
+                   f"states and {Spec.num_edges()} edges.")
     else:
         raise ValueError("You must provide either --spec (HOA file) or --ltl (formula).")
-    if rb.DEBUG:
+    if lib.DEBUG:
         with open(os.path.join("log", f"spec{tag}.hoa"), "w") as f:
             f.write(Spec.to_str())
     return Spec
@@ -154,32 +154,32 @@ def load_spec(spec_path, ltl, tag=""):
 
 def parse_bounds(Sys, edges, args):
     """Parse the assumption and the relaxation bound for Sys."""
-    env = rb.parse_env_hoa(args.assumption, Sys, edges)
-    env_min = rb.parse_env_hoas(args.bound, Sys, edges, rb.join_envs)
-    env_max = rb.meet_envs([env])
-    rb.check_env_bounds(env_min, env_max, edges, Sys)
+    env = lib.parse_env_hoa(args.assumption, Sys, edges)
+    env_min = lib.parse_env_hoas(args.bound, Sys, edges, lib.join_envs)
+    env_max = lib.meet_envs([env])
+    lib.check_env_bounds(env_min, env_max, edges, Sys)
     return env, env_min, env_max
 
 
 # ---------- Driving one robustness computation ----------
 def make_side(name, desc, Sys, Spec, args, tag=""):
     """Set up the robustness computation for one system and one specification."""
-    edges = rb.set_system(Sys)
+    edges = lib.set_system(Sys)
     env, env_min, env_max = parse_bounds(Sys, edges, args)
 
-    if rb.DEBUG:
+    if lib.DEBUG:
         for label, e in (("assumption", env), ("bound", env_min)):
             if e is None:
-                rb.dprint(f"\n[main] {label}{tag}: none")
+                lib.dprint(f"\n[main] {label}{tag}: none")
             else:
-                rb.dprint(f"\n[main] {label}{tag}:")
-                rb.print_env(e, edges, Sys, rb.log_file)
+                lib.dprint(f"\n[main] {label}{tag}:")
+                lib.print_env(e, edges, Sys, lib.log_file)
         if args.include_invalid:
-            rb.dprint("\n[main] Including invalid relaxations.")
+            lib.dprint("\n[main] Including invalid relaxations.")
 
-    search_iter = (rb.computeRobustness_dualize_iter if args.method == "dualize"
-                   else rb.computeRobustness_iter)
-    return rb.ComparisonSide(
+    search_iter = (lib.computeRobustness_dualize_iter if args.method == "dualize"
+                   else lib.computeRobustness_iter)
+    return lib.ComparisonSide(
         name, desc, Sys, Spec, edges,
         search=lambda: search_iter(Sys, Spec, env_max, env_min,
                                    max_size=args.max_size,
@@ -194,14 +194,14 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    rb.DEBUG = args.debug
-    if rb.DEBUG:
+    lib.DEBUG = args.debug
+    if lib.DEBUG:
         os.makedirs("log", exist_ok=True)
         for f in os.listdir("log"):
             os.remove(os.path.join("log", f))
         log_path = os.path.join("log", "debug.log")
-        rb.log_file = open(log_path, "w")
-        rb.dprint(f"[main] Debug logging enabled. Log file: {log_path}")
+        lib.log_file = open(log_path, "w")
+        lib.dprint(f"[main] Debug logging enabled. Log file: {log_path}")
 
     comparing = (args.compareSys is not None
                  or args.compareSpec is not None
@@ -217,8 +217,8 @@ def main(argv=None):
     except ValueError as e:
         sys.exit(f"error: {e}")
     finally:
-        if rb.log_file is not None:
-            rb.log_file.close()
+        if lib.log_file is not None:
+            lib.log_file.close()
     return 0
 
 
@@ -228,13 +228,13 @@ def run_single(args):
     Spec = load_spec(args.spec, args.ltl)
     side = make_side("Δ", "", Sys, Spec, args)
     Delta = set(side.run_to_completion())
-    rb.dprint(f"\n[main] Computation complete. Found {len(Delta)} maximal relaxations.")
+    lib.dprint(f"\n[main] Computation complete. Found {len(Delta)} maximal relaxations.")
 
-    if rb.DEBUG:
+    if lib.DEBUG:
         with open(os.path.join("log", "robustness.txt"), "w") as f:
-            rb.print_robustness(Delta, side.edges, Sys, file=f, env=side.env)
+            lib.print_robustness(Delta, side.edges, Sys, file=f, env=side.env)
 
-    rb.print_robustness(Delta, side.edges, Sys, env=side.env)
+    lib.print_robustness(Delta, side.edges, Sys, env=side.env)
 
 
 def run_compare_sys(args):
@@ -279,12 +279,12 @@ def report_comparison(args, sideA, sideB):
     """Compare the two sides and print the result."""
     for side in (sideA, sideB):
         print(f"[main] {side.name} = {side.desc}")
-    result = rb.compare_robustness(sideA, sideB, early=not args.compare_full)
-    if rb.DEBUG:
+    result = lib.compare_robustness(sideA, sideB, early=not args.compare_full)
+    if lib.DEBUG:
         with open(os.path.join("log", "comparison.txt"), "w") as f:
-            rb.print_comparison(sideA, sideB, result, file=f)
-        rb.dprint(f"\n[main] Verdict: {result.verdict}.")
-    rb.print_comparison(sideA, sideB, result)
+            lib.print_comparison(sideA, sideB, result, file=f)
+        lib.dprint(f"\n[main] Verdict: {result.verdict}.")
+    lib.print_comparison(sideA, sideB, result)
 
 
 def name_of(paths):
