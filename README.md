@@ -41,12 +41,22 @@ For the case studies of the paper and the reproduction of its results, see
 
 ## Usage
 
+Systems, specifications, assumptions, and relaxation bounds are given as files in the
+[Hanoi Omega-Automata (HOA) format](https://adl.github.io/hoaf/); a specification may also be given as an LTL
+formula.
+
 ```
-python3 RARE.py --sys SYS.hoa [SYS.hoa ...] (--spec SPEC.hoa | --ltl FORMULA)
-                [--assumption ASSUMPTION.hoa] [--bound BOUND.hoa [BOUND.hoa ...]]
+python3 RARE.py --sys SYS.hoa [SYS.hoa ...]
+                (--spec SPEC.hoa | --ltl FORMULA)
+                [--assumption ASSUMPTION.hoa]
+                [--bound BOUND.hoa [BOUND.hoa ...]]
                 [--method {top-down,dualize}]
                 [--compare-sys SYS2.hoa [SYS2.hoa ...] | --compare-spec SPEC2.hoa | --compare-ltl FORMULA2]
-                [--compare-full] [--exclusive-ap] [--max-size N] [--include-invalid] [--debug]
+                [--compare-full]
+                [--exclusive-ap]
+                [--max-size N]
+                [--include-invalid]
+                [--debug]
 ```
 
 * `--sys`: the system as one or more HOA files. Several files are composed by synchronous product.
